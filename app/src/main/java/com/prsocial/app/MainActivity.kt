@@ -8,6 +8,7 @@ import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Menu
+import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -114,127 +115,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnLinkAccount.setOnClickListener {
             val rawInput = binding.etIgUsername.text.toString()
             val sns = detectSnsFromLink(rawInput, binding.etSns.text.toString())
-            val username = extractUsernameFromInput(rawInput)
-
-            if (username.isEmpty()) {
-                Toast.makeText(this, "Colle un lien ou un nom de compte", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-
-            binding.etSns.setText(sns)
-            saveInputs(rawInput.trim(), sns, binding.etServiceId.text.toString().trim())
-            linkAccountByLink(rawInput.trim(), sns, username)
-        }
-
-        binding.tvLinkAccount.setOnClickListener {
-            binding.btnLinkAccount.performClick()
-        }
-
-        binding.btnStartBot.setOnClickListener {
-            val rawInput = binding.etIgUsername.text.toString()
-            val sns = detectSnsFromLink(rawInput, binding.etSns.text.toString())
-            val username = extractUsernameFromInput(rawInput)
-            val serviceId = binding.etServiceId.text.toString().trim()
-
-            if (username.isEmpty()) {
-                Toast.makeText(this, "Colle un lien ou un nom de compte", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            if (serviceId.isEmpty()) {
-                Toast.makeText(this, "Service ID manquant : vérifie /services", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-
-            binding.etSns.setText(sns)
-            saveInputs(rawInput.trim(), sns, serviceId)
-            checkOverlayPermissionAndStart()
-            startAutomationLoop(sns, username, serviceId)
-        }
-
-        binding.btnStopBot.setOnClickListener {
-            stopAutomation("Arrêté manuellement")
-        }
-    }
-
-    private fun loadServices() {
-        appendLog("Connexion à PR.SOCIAL API (/services)...")
-        lifecycleScope.launch {
-            val result = ApiClient.get("/services")
-            result.onSuccess { json ->
-                val servicesArray = json.optJSONArray("services") ?: JSONArray()
-                val targetSns = detectSnsFromLink(
-                    binding.etIgUsername.text.toString(),
-                    binding.etSns.text.toString()
-                )
-
-                var chosenId = ""
-                var chosenName = ""
-                var maxAvailable = 0
-
-                for (i in 0 until servicesArray.length()) {
-                    val item = servicesArray.optJSONObject(i) ?: continue
-                    val platform = item.optString("platform", "").lowercase(Locale.ROOT)
-                    val name = item.optString("name", "")
-                    val id = item.optString("service_id", item.optString("id", ""))
-                    val available = item.optInt("available", 0)
-                    val delayVal = item.optInt("delay", 15)
-
-                    val matchesSns = platform.contains(targetSns) || name.lowercase(Locale.ROOT).contains(targetSns)
-                    if (matchesSns && available > 0 && available >= maxAvailable) {
-                        maxAvailable = available
-                        chosenId = id
-                        chosenName = name
-                        if (delayVal > 0) recommendedDelaySec = delayVal
-                    }
-                }
-
-                if (chosenId.isNotEmpty()) {
-                    if (binding.etServiceId.text.toString().isBlank()) {
-                        binding.etServiceId.setText(chosenId)
-                    }
-                    binding.tvNetworksInfo.text = "${targetSns.uppercase(Locale.ROOT)} prêt · Service #$chosenId ($maxAvailable dispo)"
-                    appendLog("Service $targetSns trouvé : #$chosenId - $chosenName ($maxAvailable tâches)")
-                } else {
-                    binding.tvNetworksInfo.text = "Services chargés (${servicesArray.length()}), 0 $targetSns dispo"
-                    appendLog("Aucun service $targetSns avec available > 0 actuellement.")
-                }
-            }.onFailure { err ->
-                binding.tvNetworksInfo.text = "Erreur API : ${err.message}"
-                appendLog("Erreur /services : ${err.message}")
-            }
-        }
-    }
-
-    private fun linkAccountByLink(rawLinkOrName: String, sns: String, normalizedUsername: String) {
-        appendLog("Liaison [$sns] compte='$normalizedUsername' (source='$rawLinkOrName')...")
-        lifecycleScope.launch {
-            val body = JSONObject().apply {
-                put("platform", sns)
-                put("usernames", JSONArray().put(normalizedUsername))
-                if (rawLinkOrName.startsWith("http")) {
-                    put("url", rawLinkOrName)
-                }
-            }
-            val result = ApiClient.postJson("/accounts/add", body)
-            result.onSuccess { json ->
-                appendLog("Réponse /accounts/add : $json")
-                Toast.makeText(this@MainActivity, "Compte @$normalizedUsername ($sns) lié !", Toast.LENGTH_SHORT).show()
-            }.onFailure { err ->
-                appendLog("Erreur liaison @$normalizedUsername : ${err.message}")
-            }
-        }
-    }
-
-    private fun startAutomationLoop(sns: String, username: String, serviceId: String) {
-        automationJob?.cancel()
-        BotState.isRunning = true
-        BotState.isPaused = false
-        BotState.statusText = "Recherche tâches $sns..."
-        appendLog("Démarrage boucle [$sns] pour @$username (service #$serviceId)")
-
-        automationJob = lifecycleScope.launch {
-            while (isActive && BotState.isRunning) {
-                if (BotState.isPaused) {
+            val username
+       if (BotState.isPaused) {
                     BotState.secondsRemaining = 0
                     delay(1000L)
                     continue
