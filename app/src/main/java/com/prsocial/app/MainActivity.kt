@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Menu
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -35,41 +37,93 @@ class MainActivity : AppCompatActivity() {
         restoreSavedInputs()
         setupListeners()
         checkOverlayPermissionAndStart()
-        loadInstagramServices()
+        loadServices()
     }
 
     private fun restoreSavedInputs() {
         val prefs = getSharedPreferences("pr_social_prefs", Context.MODE_PRIVATE)
         binding.etIgUsername.setText(prefs.getString("ig_username", ""))
+        binding.etSns.setText(prefs.getString("sns_platform", "instagram"))
         binding.etServiceId.setText(prefs.getString("ig_service_id", ""))
     }
 
-    private fun saveInputs(username: String, serviceId: String) {
+    private fun saveInputs(accountInput: String, sns: String, serviceId: String) {
         getSharedPreferences("pr_social_prefs", Context.MODE_PRIVATE)
             .edit()
-            .putString("ig_username", username)
+            .putString("ig_username", accountInput)
+            .putString("sns_platform", sns)
             .putString("ig_service_id", serviceId)
             .apply()
     }
 
-    private fun normalizeInstagramUsername(raw: String): String {
-        return raw.trim()
-            .removePrefix("https://www.instagram.com/")
-            .removePrefix("https://instagram.com/")
-            .trim('/')
+    private fun detectSnsFromLink(rawInput: String, fallbackField: String): String {
+        val lower = rawInput.trim().lowercase(Locale.ROOT)
+        val detectedFromUrl = when {
+            lower.contains("instagram.com") || lower.contains("instagr.am") -> "instagram"
+            lower.contains("tiktok.com") || lower.contains("vm.tiktok.com") -> "tiktok"
+            lower.contains("facebook.com") || lower.contains("fb.com") || lower.contains("fb.watch") -> "facebook"
+            lower.contains("t.me") || lower.contains("telegram.me") || lower.contains("telegram.org") -> "telegram"
+            lower.contains("youtube.com") || lower.contains("youtu.be") -> "youtube"
+            lower.contains("x.com") || lower.contains("twitter.com") -> "twitter"
+            else -> null
+        }
+
+        if (detectedFromUrl != null) {
+            return detectedFromUrl
+        }
+
+        val manual = fallbackField.trim().lowercase(Locale.ROOT)
+        return if (manual.isNotEmpty() && manual != "auto") manual else "instagram"
+    }
+
+    private fun extractUsernameFromInput(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+
+        val segment = if (trimmed.contains("://") || trimmed.contains("/")) {
+            val withoutQuery = trimmed
+                .substringBefore("?")
+                .substringBefore("#")
+                .trimEnd('/')
+            withoutQuery.substringAfterLast("/")
+        } else {
+            trimmed
+        }
+
+        return segment
             .removePrefix("@")
+            .trim()
             .lowercase(Locale.ROOT)
     }
 
     private fun setupListeners() {
+        binding.etIgUsername.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val text = s?.toString().orEmpty()
+                if (text.contains("http") || text.contains(".com/") || text.contains("t.me/")) {
+                    val detectedSns = detectSnsFromLink(text, binding.etSns.text.toString())
+                    if (binding.etSns.text.toString().trim().lowercase(Locale.ROOT) != detectedSns) {
+                        binding.etSns.setText(detectedSns)
+                    }
+                }
+            }
+        })
+
         binding.btnLinkAccount.setOnClickListener {
-            val username = normalizeInstagramUsername(binding.etIgUsername.text.toString())
+            val rawInput = binding.etIgUsername.text.toString()
+            val sns = detectSnsFromLink(rawInput, binding.etSns.text.toString())
+            val username = extractUsernameFromInput(rawInput)
+
             if (username.isEmpty()) {
-                Toast.makeText(this, "Entre ton nom d'utilisateur Instagram", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Colle un lien ou un nom de compte", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            saveInputs(username, binding.etServiceId.text.toString().trim())
-            linkInstagramAccount(username)
+
+            binding.etSns.setText(sns)
+            saveInputs(rawInput.trim(), sns, binding.etServiceId.text.toString().trim())
+            linkAccountByLink(rawInput.trim(), sns, username)
         }
 
         binding.tvLinkAccount.setOnClickListener {
@@ -77,34 +131,42 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnStartBot.setOnClickListener {
-            val username = normalizeInstagramUsername(binding.etIgUsername.text.toString())
+            val rawInput = binding.etIgUsername.text.toString()
+            val sns = detectSnsFromLink(rawInput, binding.etSns.text.toString())
+            val username = extractUsernameFromInput(rawInput)
             val serviceId = binding.etServiceId.text.toString().trim()
 
             if (username.isEmpty()) {
-                Toast.makeText(this, "Entre ton nom d'utilisateur Instagram", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Colle un lien ou un nom de compte", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             if (serviceId.isEmpty()) {
-                Toast.makeText(this, "Aucun Service ID détecté : vérifie la connexion API", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Service ID manquant : vérifie /services", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
 
-            saveInputs(username, serviceId)
+            binding.etSns.setText(sns)
+            saveInputs(rawInput.trim(), sns, serviceId)
             checkOverlayPermissionAndStart()
-            startInstagramAutomation(username, serviceId)
+            startAutomationLoop(sns, username, serviceId)
         }
 
         binding.btnStopBot.setOnClickListener {
-            stopInstagramAutomation("Arrêté manuellement")
+            stopAutomation("Arrêté manuellement")
         }
     }
 
-    private fun loadInstagramServices() {
+    private fun loadServices() {
         appendLog("Connexion à PR.SOCIAL API (/services)...")
         lifecycleScope.launch {
             val result = ApiClient.get("/services")
             result.onSuccess { json ->
                 val servicesArray = json.optJSONArray("services") ?: JSONArray()
+                val targetSns = detectSnsFromLink(
+                    binding.etIgUsername.text.toString(),
+                    binding.etSns.text.toString()
+                )
+
                 var chosenId = ""
                 var chosenName = ""
                 var maxAvailable = 0
@@ -117,8 +179,8 @@ class MainActivity : AppCompatActivity() {
                     val available = item.optInt("available", 0)
                     val delayVal = item.optInt("delay", 15)
 
-                    val isIg = platform.contains("instagram") || name.lowercase(Locale.ROOT).contains("instagram")
-                    if (isIg && available > 0 && available >= maxAvailable) {
+                    val matchesSns = platform.contains(targetSns) || name.lowercase(Locale.ROOT).contains(targetSns)
+                    if (matchesSns && available > 0 && available >= maxAvailable) {
                         maxAvailable = available
                         chosenId = id
                         chosenName = name
@@ -130,11 +192,11 @@ class MainActivity : AppCompatActivity() {
                     if (binding.etServiceId.text.toString().isBlank()) {
                         binding.etServiceId.setText(chosenId)
                     }
-                    binding.tvNetworksInfo.text = "IG prêt · Service #$chosenId ($maxAvailable dispo)"
-                    appendLog("Service IG trouvé : #$chosenId - $chosenName ($maxAvailable tâches)")
+                    binding.tvNetworksInfo.text = "${targetSns.uppercase(Locale.ROOT)} prêt · Service #$chosenId ($maxAvailable dispo)"
+                    appendLog("Service $targetSns trouvé : #$chosenId - $chosenName ($maxAvailable tâches)")
                 } else {
-                    binding.tvNetworksInfo.text = "Services chargés (${servicesArray.length()}), 0 IG dispo"
-                    appendLog("Aucun service Instagram avec available > 0 actuellement.")
+                    binding.tvNetworksInfo.text = "Services chargés (${servicesArray.length()}), 0 $targetSns dispo"
+                    appendLog("Aucun service $targetSns avec available > 0 actuellement.")
                 }
             }.onFailure { err ->
                 binding.tvNetworksInfo.text = "Erreur API : ${err.message}"
@@ -143,29 +205,32 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun linkInstagramAccount(username: String) {
-        appendLog("Liaison du compte @$username via /accounts/add...")
+    private fun linkAccountByLink(rawLinkOrName: String, sns: String, normalizedUsername: String) {
+        appendLog("Liaison [$sns] compte='$normalizedUsername' (source='$rawLinkOrName')...")
         lifecycleScope.launch {
             val body = JSONObject().apply {
-                put("platform", "instagram")
-                put("accounts", JSONArray().put(username))
+                put("platform", sns)
+                put("usernames", JSONArray().put(normalizedUsername))
+                if (rawLinkOrName.startsWith("http")) {
+                    put("url", rawLinkOrName)
+                }
             }
             val result = ApiClient.postJson("/accounts/add", body)
             result.onSuccess { json ->
                 appendLog("Réponse /accounts/add : $json")
-                Toast.makeText(this@MainActivity, "Compte @$username envoyé !", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Compte @$normalizedUsername ($sns) lié !", Toast.LENGTH_SHORT).show()
             }.onFailure { err ->
-                appendLog("Erreur liaison @$username : ${err.message}")
+                appendLog("Erreur liaison @$normalizedUsername : ${err.message}")
             }
         }
     }
 
-    private fun startInstagramAutomation(username: String, serviceId: String) {
+    private fun startAutomationLoop(sns: String, username: String, serviceId: String) {
         automationJob?.cancel()
         BotState.isRunning = true
         BotState.isPaused = false
-        BotState.statusText = "Recherche tâches IG..."
-        appendLog("Démarrage boucle IG pour @$username (service #$serviceId)")
+        BotState.statusText = "Recherche tâches $sns..."
+        appendLog("Démarrage boucle [$sns] pour @$username (service #$serviceId)")
 
         automationJob = lifecycleScope.launch {
             while (isActive && BotState.isRunning) {
@@ -175,7 +240,7 @@ class MainActivity : AppCompatActivity() {
                     continue
                 }
 
-                BotState.statusText = "Recherche commande IG..."
+                BotState.statusText = "Recherche commande $sns..."
                 val endpoint = "/getOrder?service_id=${ApiClient.encode(serviceId)}&account_identity=${ApiClient.encode(username)}"
                 val orderResult = ApiClient.get(endpoint)
 
@@ -193,9 +258,8 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         appendLog("Commande #$orderId reçue -> $targetUrl")
                         BotState.statusText = "Exécution tâche #$orderId"
-                        openInstagramTarget(targetUrl)
+                        openTargetUrl(sns, targetUrl)
 
-                        // Attente du délai d'action recommandé avant validation
                         countdownWait(recommendedDelaySec, "Validation #$orderId dans")
 
                         if (BotState.isRunning && !BotState.isPaused) {
@@ -235,6 +299,102 @@ class MainActivity : AppCompatActivity() {
                 BotState.earnedUsd += reward
             }
             appendLog("Tâche #$orderId envoyée ($status) · Total: ${BotState.completedTasks}")
+        }.onFailure { err ->
+            appendLog("Échec vérification #$orderId : ${err.message}")
+        }
+    }
+
+    private fun openTargetUrl(sns: String, url: String) {
+        val packageNameForSns = when (sns.lowercase(Locale.ROOT)) {
+            "instagram" -> "com.instagram.android"
+            "tiktok" -> "com.zhiliaoapp.musically"
+            "facebook" -> "com.facebook.katana"
+            "telegram" -> "org.telegram.messenger"
+            "youtube" -> "com.google.android.youtube"
+            else -> null
+        }
+
+        try {
+            val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                if (packageNameForSns != null) {
+                    setPackage(packageNameForSns)
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(appIntent)
+        } catch (_: Exception) {
+            try {
+                val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(webIntent)
+            } catch (e: Exception) {
+                appendLog("Impossible d'ouvrir le lien : ${e.message}")
+            }
+        }
+    }
+
+    private suspend fun countdownWait(seconds: Int, label: String) {
+        for (sec in seconds downTo 1) {
+            if (!BotState.isRunning) break
+            while (BotState.isPaused && BotState.isRunning) {
+                BotState.secondsRemaining = 0
+                delay(500L)
+            }
+            BotState.statusText = label
+            BotState.secondsRemaining = sec
+            delay(1000L)
+        }
+        BotState.secondsRemaining = 0
+    }
+
+    private fun stopAutomation(reason: String) {
+        automationJob?.cancel()
+        automationJob = null
+        BotState.isRunning = false
+        BotState.isPaused = false
+        BotState.secondsRemaining = 0
+        BotState.statusText = reason
+        appendLog(reason)
+    }
+
+    private fun appendLog(message: String) {
+        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        binding.tvLogs.append("[$time] $message\n")
+        binding.scrollLogs.post {
+            binding.scrollLogs.fullScroll(android.view.View.FOCUS_DOWN)
+        }
+    }
+
+    private fun setupBottomNavigation() {
+        val nav = binding.bottomNav
+        nav.menu.clear()
+        nav.menu.add(Menu.NONE, 1, 1, "Accueil")
+        nav.menu.add(Menu.NONE, 2, 2, "Tâches")
+        nav.menu.add(Menu.NONE, 3, 3, "Mes tâches")
+        nav.menu.add(Menu.NONE, 4, 4, "Portefeuille")
+        nav.menu.add(Menu.NONE, 5, 5, "Plus")
+        nav.selectedItemId = 2
+    }
+
+    private fun checkOverlayPermissionAndStart() {
+        if (!Settings.canDrawOverlays(this)) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        } else {
+            startService(Intent(this, FloatingOverlayService::class.java))
+        }
+    }
+
+    override fun onDestroy() {
+        stopAutomation("Application fermée")
+        super.onDestroy()
+    }
+}
+ndLog("Tâche #$orderId envoyée ($status) · Total: ${BotState.completedTasks}")
         }.onFailure { err ->
             appendLog("Échec vérification #$orderId : ${err.message}")
         }
