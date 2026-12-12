@@ -44,7 +44,6 @@ object ApiClient {
                 .url(buildUrl(endpoint))
                 .get()
                 .build()
-
             executeRequest(request)
         } catch (e: Exception) {
             Result.failure(e)
@@ -57,7 +56,6 @@ object ApiClient {
                 .url(buildUrl(endpoint))
                 .post(bodyObj.toString().toRequestBody(jsonMediaType))
                 .build()
-
             executeRequest(request)
         } catch (e: Exception) {
             Result.failure(e)
