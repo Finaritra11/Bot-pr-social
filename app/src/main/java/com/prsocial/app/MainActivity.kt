@@ -5,8 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.Menu
 import android.view.View
 import android.widget.Toast
@@ -44,7 +42,6 @@ class MainActivity : AppCompatActivity() {
     private fun restoreSavedInputs() {
         val prefs = getSharedPreferences("pr_social_prefs", Context.MODE_PRIVATE)
         binding.etIgUsername.setText(prefs.getString("ig_username", ""))
-        binding.etSns.setText(prefs.getString("sns_platform", "instagram"))
         binding.etServiceId.setText(prefs.getString("ig_service_id", ""))
     }
 
@@ -57,24 +54,17 @@ class MainActivity : AppCompatActivity() {
             .apply()
     }
 
-    private fun detectSnsFromLink(rawInput: String, fallbackField: String): String {
+    private fun detectSnsFromInput(rawInput: String): String {
         val lower = rawInput.trim().lowercase(Locale.ROOT)
-        val detectedFromUrl = when {
+        return when {
             lower.contains("instagram.com") || lower.contains("instagr.am") -> "instagram"
             lower.contains("tiktok.com") || lower.contains("vm.tiktok.com") -> "tiktok"
             lower.contains("facebook.com") || lower.contains("fb.com") || lower.contains("fb.watch") -> "facebook"
             lower.contains("t.me") || lower.contains("telegram.me") || lower.contains("telegram.org") -> "telegram"
             lower.contains("youtube.com") || lower.contains("youtu.be") -> "youtube"
             lower.contains("x.com") || lower.contains("twitter.com") -> "twitter"
-            else -> null
+            else -> "instagram"
         }
-
-        if (detectedFromUrl != null) {
-            return detectedFromUrl
-        }
-
-        val manual = fallbackField.trim().lowercase(Locale.ROOT)
-        return if (manual.isNotEmpty() && manual != "auto") manual else "instagram"
     }
 
     private fun extractUsernameFromInput(raw: String): String {
@@ -98,23 +88,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
-        binding.etIgUsername.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                val text = s?.toString().orEmpty()
-                if (text.contains("http") || text.contains(".com/") || text.contains("t.me/")) {
-                    val detectedSns = detectSnsFromLink(text, binding.etSns.text.toString())
-                    if (binding.etSns.text.toString().trim().lowercase(Locale.ROOT) != detectedSns) {
-                        binding.etSns.setText(detectedSns)
-                    }
-                }
-            }
-        })
-
         binding.btnLinkAccount.setOnClickListener {
             val rawInput = binding.etIgUsername.text.toString()
-            val sns = detectSnsFromLink(rawInput, binding.etSns.text.toString())
+            val sns = detectSnsFromInput(rawInput)
             val username = extractUsernameFromInput(rawInput)
 
             if (username.isEmpty()) {
@@ -122,7 +98,6 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
 
-            binding.etSns.setText(sns)
             saveInputs(rawInput.trim(), sns, binding.etServiceId.text.toString().trim())
             linkAccountByLink(rawInput.trim(), sns, username)
         }
@@ -133,7 +108,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnStartBot.setOnClickListener {
             val rawInput = binding.etIgUsername.text.toString()
-            val sns = detectSnsFromLink(rawInput, binding.etSns.text.toString())
+            val sns = detectSnsFromInput(rawInput)
             val username = extractUsernameFromInput(rawInput)
             val serviceId = binding.etServiceId.text.toString().trim()
 
@@ -146,7 +121,6 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
 
-            binding.etSns.setText(sns)
             saveInputs(rawInput.trim(), sns, serviceId)
             checkOverlayPermissionAndStart()
             startAutomationLoop(sns, username, serviceId)
@@ -163,10 +137,7 @@ class MainActivity : AppCompatActivity() {
             val result = ApiClient.get("/services")
             result.onSuccess { json ->
                 val servicesArray = json.optJSONArray("services") ?: JSONArray()
-                val targetSns = detectSnsFromLink(
-                    binding.etIgUsername.text.toString(),
-                    binding.etSns.text.toString()
-                )
+                val targetSns = detectSnsFromInput(binding.etIgUsername.text.toString())
 
                 var chosenId = ""
                 var chosenName = ""
@@ -196,7 +167,7 @@ class MainActivity : AppCompatActivity() {
                     binding.tvNetworksInfo.text = "${targetSns.uppercase(Locale.ROOT)} prêt · Service #$chosenId ($maxAvailable dispo)"
                     appendLog("Service $targetSns trouvé : #$chosenId - $chosenName ($maxAvailable tâches)")
                 } else {
-                    binding.tvNetworksInfo.text = "Services chargés (${servicesArray.length()}), 0 $targetSns dispo"
+                    binding.tvNetworksInfo.text = "Services chargés (${servicesArray.length()}), 0$targetSns dispo"
                     appendLog("Aucun service $targetSns avec available > 0 actuellement.")
                 }
             }.onFailure { err ->
@@ -221,7 +192,7 @@ class MainActivity : AppCompatActivity() {
                 appendLog("Réponse /accounts/add : $json")
                 Toast.makeText(this@MainActivity, "Compte @$normalizedUsername ($sns) lié !", Toast.LENGTH_SHORT).show()
             }.onFailure { err ->
-                appendLog("Erreur liaison @$normalizedUsername : ${err.message}")
+                appendLog("Erreur liaison @$normalizedUsername :${err.message}")
             }
         }
     }
@@ -235,6 +206,152 @@ class MainActivity : AppCompatActivity() {
 
         automationJob = lifecycleScope.launch {
             while (isActive && BotState.isRunning) {
+                if (BotState.isPaused) {
+                    BotState.secondsRemaining = 0
+                    delay(1000L)
+                    continue
+                }
+
+                BotState.statusText = "Recherche commande $sns..."
+                val endpoint = "/getOrder?service_id=${ApiClient.encode(serviceId)}&account_identity=${ApiClient.encode(username)}"
+                val orderResult = ApiClient.get(endpoint)
+
+                var nextWaitSeconds = recommendedDelaySec
+
+                orderResult.onSuccess { json ->
+                    val orderObj = json.optJSONObject("order") ?: json
+                    val orderId = orderObj.optString("order_id", orderObj.optString("id", ""))
+                    val targetUrl = orderObj.optString("url", orderObj.optString("link", ""))
+                    val reward = orderObj.optDouble("reward", orderObj.optDouble("price", 0.0))
+
+                    if (orderId.isEmpty() || targetUrl.isEmpty()) {
+                        appendLog("Réponse inattendue : $json")
+                        nextWaitSeconds = 15
+                    } else {
+                        appendLog("Commande #$orderId reçue -> $targetUrl")
+                        BotState.statusText = "Exécution tâche #$orderId"
+                        openTargetUrl(sns, targetUrl)
+
+                        countdownWait(recommendedDelaySec, "Validation #$orderId dans")
+
+                        if (BotState.isRunning && !BotState.isPaused) {
+                            verifyOrderCompletion(orderId, username, reward)
+                        }
+                        nextWaitSeconds = 5
+                    }
+                }.onFailure { err ->
+                    if (err is ApiErrorException) {
+                        val wait = if (err.retryAfterSeconds > 0) err.retryAfterSeconds else 60
+                        appendLog("API [${err.code}] -> pause${wait}s")
+                        BotState.statusText = "Attente (${err.code})"
+                        nextWaitSeconds = wait
+                    } else {
+                        appendLog("Erreur réseau : ${err.message}")
+                        BotState.statusText = "Erreur réseau, nouvel essai"
+                        nextWaitSeconds = 20
+                    }
+                }
+
+                if (BotState.isRunning) {
+                    countdownWait(nextWaitSeconds, "Prochaine recherche dans")
+                }
+            }
+        }
+    }
+
+    private suspend fun verifyOrderCompletion(orderId: String, username: String, reward: Double) {
+        BotState.statusText = "Vérification #$orderId..."
+        val checkEndpoint = "/check?order_id=${ApiClient.encode(orderId)}&account_identity=${ApiClient.encode(username)}"
+        val checkRes = ApiClient.get(checkEndpoint)
+
+        checkRes.onSuccess { json ->
+            val status = json.optString("status", "ok")
+            BotState.completedTasks += 1
+            if (reward > 0.0) {
+                BotState.earnedUsd += reward
+            }
+            appendLog("Tâche #$orderId envoyée ($status) · Total: ${BotState.completedTasks}")
+        }.onFailure { err ->
+            appendLog("Échec vérification #$orderId :${err.message}")
+        }
+    }
+
+    private fun openTargetUrl(sns: String, url: String) {
+        val packageNameForSns = when (sns.lowercase(Locale.ROOT)) {
+            "instagram" -> "com.instagram.android"
+            "tiktok" -> "com.zhiliaoapp.musically"
+            "facebook" -> "com.facebook.katana"
+            "telegram" -> "org.telegram.messenger"
+            "youtube" -> "com.google.android.youtube"
+            else -> null
+        }
+
+        try {
+            val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                if (packageNameForSns != null) {
+                    setPackage(packageNameForSns)
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(appIntent)
+        } catch (_: Exception) {
+            try {
+                val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(webIntent)
+            } catch (e: Exception) {
+                appendLog("Impossible d'ouvrir le lien : ${e.message}")
+            }
+        }
+    }
+
+    private suspend fun countdownWait(seconds: Int, label: String) {
+        for (sec in seconds downTo 1) {
+            if (!BotState.isRunning) break
+            while (BotState.isPaused && BotState.isRunning) {
+                BotState.secondsRemaining = 0
+                delay(500L)
+            }
+            BotState.statusText = label
+            BotState.secondsRemaining = sec
+            delay(1000L)
+        }
+        BotState.secondsRemaining = 0
+    }
+
+    private fun stopAutomation(reason: String) {
+        automationJob?.cancel()
+        automationJob = null
+        BotState.isRunning = false
+        BotState.isPaused = false
+        BotState.secondsRemaining = 0
+        BotState.statusText = reason
+        appendLog(reason)
+    }
+
+    private fun appendLog(message: String) {
+        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        binding.tvLogs.append("[$time]$message\n")
+        binding.scrollLogs.post {
+            binding.scrollLogs.fullScroll(View.FOCUS_DOWN)
+        }
+    }
+
+    private fun setupBottomNavigation() {
+        val nav = binding.bottomNav
+        nav.menu.clear()
+        nav.menu.add(Menu.NONE, 1, 1, "Accueil")
+        nav.menu.add(Menu.NONE, 2, 2, "Tâches")
+        nav.menu.add(Menu.NONE, 3, 3, "Mes tâches")
+        nav.menu.add(Menu.NONE, 4, 4, "Portefeuille")
+        nav.menu.add(Menu.NONE, 5, 5, "Plus")
+        nav.selectedItemId = 2
+    }
+
+    private fun checkOverlayPermissionAndStart() {
+        if (!Settings.canDrawOverlays(this)) {
+te.isRunning) {
                 if (BotState.isPaused) {
                     BotState.secondsRemaining = 0
                     delay(1000L)
