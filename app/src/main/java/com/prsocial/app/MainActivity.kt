@@ -1,243 +1,121 @@
-package com.prsocial.app
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0F1115"
+    android:orientation="vertical">
 
-import android.annotation.SuppressLint
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Bundle
-import android.provider.Settings
-import android.view.Menu
-import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.lifecycleScope
-import com.prsocial.app.databinding.ActivityMainBinding
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import java.util.Locale
+    <!-- Barre supérieure de contrôle -->
+    <LinearLayout
+        android:id="@+id/topControlBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#161920"
+        android:orientation="vertical"
+        android:padding="10dp">
 
-class MainActivity : AppCompatActivity() {
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-    private lateinit var binding: ActivityMainBinding
-    private var autoLoopJob: Job? = null
+            <EditText
+                android:id="@+id/etSiteUrl"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="#0F1115"
+                android:hint="https://pr.social"
+                android:inputType="textUri"
+                android:paddingHorizontal="10dp"
+                android:text="https://pr.social"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#6B7280"
+                android:textSize="13sp" />
 
-    @Volatile
-    private var lastActionTimestampMs: Long = 0L
+            <Button
+                android:id="@+id/btnLoadSite"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:backgroundTint="#2563EB"
+                android:text="Charger"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+        </LinearLayout>
 
-    @Volatile
-    private var pendingIgUrl: String? = null
+        <EditText
+            android:id="@+id/etProfileLink"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginTop="8dp"
+            android:background="#0F1115"
+            android:hint="Lien ou @nom du profil (ex: https://instagram.com/mon_compte)"
+            android:inputType="textNoSuggestions"
+            android:paddingHorizontal="10dp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#6B7280"
+            android:textSize="13sp" />
 
-    @SuppressLint("SetJavaScriptEnabled")
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        binding = ActivityMainBinding.inflate(layoutInflater)
-        setContentView(binding.root)
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
 
-        setupBottomNavigation()
-        restoreSavedData()
-        setupWebView()
-        setupButtons()
-        checkOverlayPermissionAndStart()
-    }
+            <Button
+                android:id="@+id/btnStartAuto"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="#16A34A"
+                android:text="AUTO ON"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
 
-    private fun restoreSavedData() {
-        val prefs = getSharedPreferences("pr_social_prefs", Context.MODE_PRIVATE)
-        binding.etSiteUrl.setText(prefs.getString("site_url", "https://pr.social"))
-        binding.etProfileLink.setText(prefs.getString("profile_link", ""))
-    }
+            <Button
+                android:id="@+id/btnStopAuto"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="#DC2626"
+                android:text="AUTO OFF"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+        </LinearLayout>
 
-    private fun saveData() {
-        val siteUrl = binding.etSiteUrl.text.toString().trim().ifEmpty { "https://pr.social" }
-        val profileLink = binding.etProfileLink.text.toString().trim()
-        getSharedPreferences("pr_social_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .putString("site_url", siteUrl)
-            .putString("profile_link", profileLink)
-            .apply()
-    }
+        <TextView
+            android:id="@+id/tvAutoStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Auto prêt · Connecte-toi sur le site puis appuie sur AUTO ON"
+            android:textColor="#9CA3AF"
+            android:textSize="12sp" />
+    </LinearLayout>
 
-    private fun normalizeUrl(raw: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return "https://pr.social"
-        return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            trimmed
-        } else {
-            "https://$trimmed"
-        }
-    }
+    <!-- WebView principale PR.SOCIAL -->
+    <WebView
+        android:id="@+id/webViewSite"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun setupWebView() {
-        val cookieManager = CookieManager.getInstance()
-        cookieManager.setAcceptCookie(true)
-        cookieManager.setAcceptThirdPartyCookies(binding.webViewSite, true)
+    <!-- Barre de navigation inférieure -->
+    <com.google.android.material.bottomnavigation.BottomNavigationView
+        android:id="@+id/bottomNav"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#14171D"
+        app:itemIconTint="#9CA3AF"
+        app:itemTextColor="#9CA3AF"
+        app:labelVisibilityMode="labeled"
+        xmlns:app="http://schemas.android.com/apk/res-auto" />
 
-        binding.webViewSite.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            databaseEnabled = true
-            loadWithOverviewMode = true
-            useWideViewPort = true
-            cacheMode = WebSettings.LOAD_DEFAULT
-            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            userAgentString = userAgentString.replace("; wv", "")
-        }
-
-        binding.webViewSite.addJavascriptInterface(BotBridge(), "AndroidBot")
-
-        binding.webViewSite.webChromeClient = WebChromeClient()
-        binding.webViewSite.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val targetUrl = request?.url?.toString().orEmpty()
-                if (targetUrl.isEmpty()) return false
-
-                val lower = targetUrl.lowercase(Locale.ROOT)
-                val isExternalSocial = lower.contains("instagram.com") ||
-                    lower.contains("tiktok.com") ||
-                    lower.contains("facebook.com") ||
-                    lower.contains("t.me") ||
-                    lower.contains("youtube.com") ||
-                    lower.startsWith("intent://")
-
-                if (isExternalSocial && BotState.isRunning) {
-                    pendingIgUrl = targetUrl
-                    openExternalTarget(targetUrl)
-                    return true
-                }
-                return false
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                if (!url.isNullOrBlank() && !url.contains("instagram.com")) {
-                    binding.etSiteUrl.setText(url)
-                }
-            }
-        }
-
-        val initialUrl = normalizeUrl(binding.etSiteUrl.text.toString())
-        binding.webViewSite.loadUrl(initialUrl)
-    }
-
-    private fun setupButtons() {
-        binding.btnLoadSite.setOnClickListener {
-            saveData()
-            val url = normalizeUrl(binding.etSiteUrl.text.toString())
-            binding.webViewSite.loadUrl(url)
-            updateStatus("Chargement de $url")
-        }
-
-        binding.btnStartAuto.setOnClickListener {
-            saveData()
-            val profile = binding.etProfileLink.text.toString().trim()
-            if (profile.isEmpty()) {
-                Toast.makeText(this, "Renseigne ton lien ou @nom de profil", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            checkOverlayPermissionAndStart()
-            startAutonomousLoop(profile)
-        }
-
-        binding.btnStopAuto.setOnClickListener {
-            stopAutonomousLoop("AUTO OFF")
-        }
-    }
-
-    private fun startAutonomousLoop(profileInput: String) {
-        autoLoopJob?.cancel()
-        BotState.isRunning = true
-        BotState.isPaused = false
-        BotState.statusText = "Mode 100% Auto actif"
-        updateStatus("Mode 100% Auto actif pour $profileInput")
-
-        autoLoopJob = lifecycleScope.launch {
-            while (isActive && BotState.isRunning) {
-                if (BotState.isPaused) {
-                    BotState.secondsRemaining = 0
-                    updateStatus("En pause...")
-                    delay(1000L)
-                    continue
-                }
-
-                val now = System.currentTimeMillis()
-                if (now - lastActionTimestampMs >= 2500L) {
-                    lastActionTimestampMs = now
-                    runDomAutomationStep(profileInput)
-                }
-
-                countdownTick(3, "Scan auto dans")
-            }
-        }
-    }
-
-    private fun runDomAutomationStep(profileInput: String) {
-        val safeProfile = profileInput
-            .replace("\\", "\\\\")
-            .replace("'", "\\'")
-
-        val js = """
-            (function() {
-                try {
-                    const bodyText = (document.body && document.body.innerText) ? document.body.innerText.toLowerCase() : '';
-                    const elements = Array.from(document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]'));
-
-                    function findByText(keywords) {
-                        return elements.find(el => {
-                            const rect = el.getBoundingClientRect();
-                            if (rect.width === 0 || rect.height === 0) return false;
-                            const style = window.getComputedStyle(el);
-                            if (style.display === 'none' || style.visibility === 'hidden' || el.disabled) return false;
-                            const txt = (el.innerText || el.value || el.textContent || '').trim().toLowerCase();
-                            return keywords.some(k => txt.includes(k));
-                        });
-                    }
-
-                    if (bodyText.includes('trop vite') || bodyText.includes('too fast') || bodyText.includes('not subscribed') || bodyText.includes('abonnement')) {
-                        const retryBtn = findByText(['réessayer', 'retry', 'vérifier', 'check']);
-                        if (retryBtn) {
-                            retryBtn.click();
-                            AndroidBot.onStepEvent('RETRY', 'Nouvelle tentative de vérification');
-                            return;
-                        }
-                    }
-
-                    if (bodyText.includes('envoyée pour vérification') || bodyText.includes('sent for verification') || bodyText.includes('vérifiée')) {
-                        const nextBtn = findByText(['suivant', 'next', 'continuer', 'continue', 'autre tâche', 'new task']);
-                        if (nextBtn) {
-                            nextBtn.click();
-                            AndroidBot.onStepEvent('TASK_DONE', 'Tâche validée -> tâche suivante');
-                            return;
-                        }
-                    }
-
-                    const verifyBtn = findByText(['vérifier mon abonnement', 'vérifier', 'verify', 'check subscription', 'confirm']);
-                    if (verifyBtn) {
-                        verifyBtn.click();
-                        AndroidBot.onStepEvent('VERIFY_CLICK', 'Clic sur Vérifier');
-                        return;
-                    }
-
-                    const startBtn = findByText(['commencer', 'start', 'exécuter', 'ouvrir la tâche', 'open task']);
-                    if (startBtn) {
-                        startBtn.click();
-                        AndroidBot.onStepEvent('START_CLICK', 'Clic sur Commencer');
-                        return;
-                    }
-
-                    const profileInputs = Array.from(document.querySelectorAll('input[type="text"], input[type="url"], input:not([type])'));
-                    const targetInput = profileInputs.find(inp => {
-                        const ph = (inp.placeholder || inp.name || inp.id || '').toLowerCase();
-                        return ph.includes('profile') || ph.includes('profil') || ph.includes('url') || ph.includes('link') || ph.includes('user') || ph.includes('compte') || ph.includes('lien');
-                    });
-                    if (targetInput && (!targetInput.value || targetInput.value.trim().length < 2)) {
+</LinearLayout>
                         targetInput.value = '$safeProfile';
                         targetInput.dispatchEvent(new Event('input', { bubbles: true }));
                         targetInput.dispatchEvent(new Event('change', { bubbles: true }));
