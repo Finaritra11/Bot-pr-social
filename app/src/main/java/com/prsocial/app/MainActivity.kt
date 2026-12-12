@@ -9,7 +9,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.provider.Settings
+import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -17,6 +20,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -38,12 +42,14 @@ class MainActivity : AppCompatActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var isAutoRunning = false
+    private var popupWebView: WebView? = null
+    private var stepPhase = 0 // 0 = chercher tâche sur PR.SOCIAL, 1 = vérifier tâche
 
-    private val autoRunnable = object : Runnable {
+    private val autoLoopRunnable = object : Runnable {
         override fun run() {
             if (!isAutoRunning) return
-            runAutomationTick()
-            handler.postDelayed(this, 4000L)
+            executeAutoStep()
+            handler.postDelayed(this, 4500L)
         }
     }
 
@@ -52,7 +58,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         initViews()
-        setupWebView()
+        setupWebView(webViewSite, isPopup = false)
         setupControls()
         setupBottomNavigation()
 
@@ -76,34 +82,101 @@ class MainActivity : AppCompatActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun setupWebView() {
-        val settings: WebSettings = webViewSite.settings
+    private fun setupWebView(targetWebView: WebView, isPopup: Boolean) {
+        val settings: WebSettings = targetWebView.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
+        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.setSupportMultipleWindows(true)
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
         settings.mediaPlaybackRequiresUserGesture = false
+        settings.userAgentString =
+            "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
-        webViewSite.webChromeClient = WebChromeClient()
-        webViewSite.webViewClient = object : WebViewClient() {
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(targetWebView, true)
+
+        targetWebView.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val newWeb = WebView(this@MainActivity)
+                setupWebView(newWeb, isPopup = true)
+                popupWebView = newWeb
+
+                val root = findViewById<ViewGroup>(android.R.id.content)
+                root.addView(
+                    newWeb,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+
+                val transport = resultMsg?.obj as? WebView.WebViewTransport
+                transport?.webView = newWeb
+                resultMsg?.sendToTarget()
+                updateStatus("Onglet tâche ouvert · Action auto dans 3s...")
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView?) {
+                closePopupWebView()
+            }
+        }
+
+        targetWebView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
                 request: WebResourceRequest?
             ): Boolean {
-                val targetUrl = request?.url?.toString() ?: return false
-                return false
+                val url = request?.url?.toString() ?: return false
+                // Empêche d'ouvrir l'app externe Instagram/TikTok pour tout faire dans la WebView
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    return false
+                }
+                return true
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                if (isAutoRunning) {
-                    injectDomScanScript()
+                if (!isAutoRunning) return
+
+                if (isPopup) {
+                    updateStatus("Page cible chargée · Clic Follow/Like...")
+                    handler.postDelayed({
+                        injectSocialActionClick(targetWebView)
+                        // Attendre 4s après le clic social puis fermer l'onglet et vérifier sur PR.SOCIAL
+                        handler.postDelayed({
+                            closePopupWebView()
+                            stepPhase = 1
+                            updateStatus("Retour PR.SOCIAL · Vérification de la tâche...")
+                            injectPrSocialVerifyClick()
+                        }, 4000L)
+                    }, 2500L)
                 }
             }
         }
+    }
+
+    private fun closePopupWebView() {
+        popupWebView?.let { popup ->
+            try {
+                val root = findViewById<ViewGroup>(android.R.id.content)
+                root.removeView(popup)
+                popup.destroy()
+            } catch (_: Exception) {
+            }
+        }
+        popupWebView = null
     }
 
     private fun setupControls() {
@@ -115,7 +188,7 @@ class MainActivity : AppCompatActivity() {
             }
             val finalUrl = normalizeUrl(rawUrl)
             etSiteUrl.setText(finalUrl)
-            tvAutoStatus.text = "Chargement de $finalUrl..."
+            updateStatus("Chargement de $finalUrl...")
             webViewSite.loadUrl(finalUrl)
         }
 
@@ -149,80 +222,204 @@ class MainActivity : AppCompatActivity() {
 
         navHome.setOnClickListener {
             highlightNav(navHome)
-            val base = normalizeUrl(etSiteUrl.text.toString().trim().ifEmpty { "https://pr.social" })
-            webViewSite.loadUrl(base)
+            webViewSite.loadUrl(normalizeUrl(etSiteUrl.text.toString().ifEmpty { "https://pr.social" }))
         }
 
         navTasks.setOnClickListener {
             highlightNav(navTasks)
-            injectDomClickByText(listOf("Tâches", "Tasks", "Earn"))
+            clickElementByKeywords(webViewSite, listOf("earn", "tasks", "tâches", "gagner"))
         }
 
         navMyTasks.setOnClickListener {
             highlightNav(navMyTasks)
-            injectDomClickByText(listOf("Mes tâches", "My Tasks", "History"))
+            clickElementByKeywords(webViewSite, listOf("my tasks", "mes tâches", "history"))
         }
 
         navWallet.setOnClickListener {
             highlightNav(navWallet)
-            injectDomClickByText(listOf("Portefeuille", "Wallet", "Balance"))
+            clickElementByKeywords(webViewSite, listOf("wallet", "portefeuille", "balance", "withdraw"))
         }
     }
 
     private fun startAutomation() {
         isAutoRunning = true
-        tvAutoStatus.text = "AUTO ACTIF · Analyse DOM en cours..."
+        stepPhase = 0
+        updateStatus("AUTO ON · Recherche et clic automatique sur PR.SOCIAL...")
         startOverlayServiceSafely()
-        handler.removeCallbacks(autoRunnable)
-        handler.post(autoRunnable)
+        handler.removeCallbacks(autoLoopRunnable)
+        handler.post(autoLoopRunnable)
     }
 
     private fun stopAutomation() {
         isAutoRunning = false
-        handler.removeCallbacks(autoRunnable)
-        tvAutoStatus.text = "AUTO ARRÊTÉ · Prêt"
+        handler.removeCallbacks(autoLoopRunnable)
+        closePopupWebView()
+        updateStatus("AUTO OFF · Arrêté")
         stopOverlayServiceSafely()
     }
 
-    private fun runAutomationTick() {
-        val profile = etProfileLink.text.toString().trim()
-        val statusLabel = if (profile.isEmpty()) {
-            "AUTO ACTIF · Recherche de tâches..."
+    private fun executeAutoStep() {
+        // Si un onglet tâche est déjà ouvert, on le laisse finir son cycle
+        if (popupWebView != null) return
+
+        if (stepPhase == 1) {
+            updateStatus("Clic sur Vérifier / Confirmer...")
+            injectPrSocialVerifyClick()
+            stepPhase = 0
         } else {
-            "AUTO ACTIF · Profil : $profile"
+            updateStatus("Recherche d'une tâche disponible...")
+            injectPrSocialTaskClick()
         }
-        tvAutoStatus.text = statusLabel
-        injectDomScanScript()
     }
 
-    private fun injectDomScanScript() {
+    private fun injectPrSocialTaskClick() {
         val js = """
             (function() {
-                try {
-                    const buttons = Array.from(document.querySelectorAll('a, button, input[type="button"], input[type="submit"]'));
-                    const visibleTexts = buttons
-                        .map(el => (el.innerText || el.value || '').trim())
-                        .filter(t => t.length > 0)
-                        .slice(0, 15);
-                    return JSON.stringify({ ok: true, count: buttons.length, sample: visibleTexts });
-                } catch (e) {
-                    return JSON.stringify({ ok: false, error: String(e) });
+                function simulateMouseClick(el) {
+                    const rect = el.getBoundingClientRect();
+                    const x = rect.left + rect.width / 2;
+                    const y = rect.top + rect.height / 2;
+                    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(type => {
+                        el.dispatchEvent(new MouseEvent(type, {
+                            view: window,
+                            bubbles: true,
+                            cancelable: true,
+                            clientX: x,
+                            clientY: y
+                        }));
+                    });
                 }
+
+                const keywords = ['follow', 'like', 'subscribe', 'start', 'open', 'execute', 'do task', 'suivre', 'aimer', 'exécuter', 'ouvrir', 'démarrer', 'выполнить', 'подписаться', 'лайк'];
+                const candidates = Array.from(document.querySelectorAll('button, a.btn, a[role="button"], .task-btn, .btn-primary, .btn-success'));
+                for (const el of candidates) {
+                    const style = window.getComputedStyle(el);
+                    if (style.display === 'none' || style.visibility === 'hidden' || el.disabled) continue;
+                    const text = (el.innerText || el.textContent || '').trim().toLowerCase();
+                    if (!text || text.includes('skip') || text.includes('ignore') || text.includes('cancel') || text.includes('report')) continue;
+                    if (keywords.some(k => text === k || text.includes(k))) {
+                        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        simulateMouseClick(el);
+                        return 'CLICKED:' + text;
+                    }
+                }
+                return 'NO_TASK';
             })();
         """.trimIndent()
 
-        webViewSite.evaluateJavascript(js, null)
+        webViewSite.evaluateJavascript(js) { result ->
+            val clean = result?.replace("\"", "").orEmpty()
+            if (clean.startsWith("CLICKED:")) {
+                updateStatus("Clic tâche : ${clean.removePrefix("CLICKED:")}")
+            }
+        }
     }
 
-    private fun injectDomClickByText(labels: List<String>) {
-        val escaped = labels.joinToString(",") { "\"${it.replace("\"", "\\\"")}\"" }
+    private fun injectPrSocialVerifyClick() {
         val js = """
             (function() {
-                const targets = [$escaped].map(s => s.toLowerCase());
-                const elements = Array.from(document.querySelectorAll('a, button, div, span'));
-                for (const el of elements) {
-                    const txt = (el.innerText || el.textContent || '').trim().toLowerCase();
-                    if (txt && targets.some(t => txt === t || txt.includes(t))) {
+                function simulateMouseClick(el) {
+                    const rect = el.getBoundingClientRect();
+                    const x = rect.left + rect.width / 2;
+                    const y = rect.top + rect.height / 2;
+                    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(type => {
+                        el.dispatchEvent(new MouseEvent(type, {
+                            view: window,
+                            bubbles: true,
+                            cancelable: true,
+                            clientX: x,
+                            clientY: y
+                        }));
+                    });
+                }
+
+                const verifyWords = ['check', 'verify', 'confirm', 'done', 'complete', 'vérifier', 'confirmer', 'valider', 'проверить'];
+                const candidates = Array.from(document.querySelectorAll('button, a.btn, a[role="button"], .btn'));
+                for (const el of candidates) {
+                    const style = window.getComputedStyle(el);
+                    if (style.display === 'none' || style.visibility === 'hidden' || el.disabled) continue;
+                    const text = (el.innerText || el.textContent || '').trim().toLowerCase();
+                    if (verifyWords.some(k => text === k || text.includes(k))) {
+                        simulateMouseClick(el);
+                        return 'VERIFIED:' + text;
+                    }
+                }
+                return 'NO_VERIFY';
+            })();
+        """.trimIndent()
+
+        webViewSite.evaluateJavascript(js) { result ->
+            val clean = result?.replace("\"", "").orEmpty()
+            if (clean.startsWith("VERIFIED:")) {
+                updateStatus("Vérification cliquée : ${clean.removePrefix("VERIFIED:")}")
+            }
+        }
+    }
+
+    private fun injectSocialActionClick(targetWebView: WebView) {
+        val js = """
+            (function() {
+                function simulateMouseClick(el) {
+                    const rect = el.getBoundingClientRect();
+                    const x = rect.left + rect.width / 2;
+                    const y = rect.top + rect.height / 2;
+                    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(type => {
+                        el.dispatchEvent(new MouseEvent(type, {
+                            view: window,
+                            bubbles: true,
+                            cancelable: true,
+                            clientX: x,
+                            clientY: y
+                        }));
+                    });
+                }
+
+                // Boutons Instagram / TikTok / YouTube / X
+                const actionWords = ['follow', 'suivre', 's’abonner', "s'abonner", 'subscribe', 'like', 'j’aime', "j'aime"];
+                const alreadyDone = ['following', 'abonné', 'déjà abonné', 'requested', 'demandé', 'subscribed', 'unlike'];
+
+                const buttons = Array.from(document.querySelectorAll('button, div[role="button"], a[role="button"], span[role="button"]'));
+                for (const btn of buttons) {
+                    const txt = (btn.innerText || btn.getAttribute('aria-label') || '').trim().toLowerCase();
+                    if (!txt) continue;
+                    if (alreadyDone.some(d => txt === d || txt.includes(d))) continue;
+                    if (actionWords.some(w => txt === w || txt === w + ' back')) {
+                        simulateMouseClick(btn);
+                        return 'SOCIAL_CLICKED:' + txt;
+                    }
+                }
+
+                // Bouton Like SVG sur Instagram (aria-label="Like" ou "J’aime")
+                const likeSvg = document.querySelector('svg[aria-label="Like"], svg[aria-label="J’aime"], svg[aria-label="J\'aime"]');
+                if (likeSvg) {
+                    const clickable = likeSvg.closest('button, div[role="button"]') || likeSvg.parentElement;
+                    if (clickable) {
+                        simulateMouseClick(clickable);
+                        return 'SOCIAL_CLICKED:like_svg';
+                    }
+                }
+
+                return 'NO_SOCIAL_BTN';
+            })();
+        """.trimIndent()
+
+        targetWebView.evaluateJavascript(js) { result ->
+            val clean = result?.replace("\"", "").orEmpty()
+            if (clean.startsWith("SOCIAL_CLICKED:")) {
+                updateStatus("Action réseau exécutée : ${clean.removePrefix("SOCIAL_CLICKED:")}")
+            }
+        }
+    }
+
+    private fun clickElementByKeywords(targetWebView: WebView, keywords: List<String>) {
+        val listJs = keywords.joinToString(",") { "\"${it.replace("\"", "\\\"")}\"" }
+        val js = """
+            (function() {
+                const words = [$listJs];
+                const els = Array.from(document.querySelectorAll('a, button, span, div'));
+                for (const el of els) {
+                    const t = (el.innerText || el.textContent || '').trim().toLowerCase();
+                    if (t && words.some(w => t === w || t.includes(w))) {
                         el.click();
                         return true;
                     }
@@ -230,8 +427,13 @@ class MainActivity : AppCompatActivity() {
                 return false;
             })();
         """.trimIndent()
+        targetWebView.evaluateJavascript(js, null)
+    }
 
-        webViewSite.evaluateJavascript(js, null)
+    private fun updateStatus(msg: String) {
+        runOnUiThread {
+            tvAutoStatus.text = msg
+        }
     }
 
     private fun normalizeUrl(raw: String): String {
@@ -255,7 +457,7 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             Toast.makeText(
                 this,
-                "Autorise la superposition d'écran pour le bouton flottant",
+                "Autorise la superposition d'écran pour le contrôle flottant",
                 Toast.LENGTH_LONG
             ).show()
             val intent = Intent(
@@ -291,6 +493,10 @@ class MainActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (popupWebView != null) {
+            closePopupWebView()
+            return
+        }
         if (::webViewSite.isInitialized && webViewSite.canGoBack()) {
             webViewSite.goBack()
         } else {
@@ -301,7 +507,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         isAutoRunning = false
-        handler.removeCallbacks(autoRunnable)
+        handler.removeCallbacks(autoLoopRunnable)
+        closePopupWebView()
         super.onDestroy()
     }
 }
