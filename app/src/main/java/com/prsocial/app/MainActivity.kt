@@ -43,13 +43,14 @@ class MainActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var isAutoRunning = false
     private var popupWebView: WebView? = null
-    private var stepPhase = 0 // 0 = chercher tâche sur PR.SOCIAL, 1 = vérifier tâche
 
     private val autoLoopRunnable = object : Runnable {
         override fun run() {
             if (!isAutoRunning) return
-            executeAutoStep()
-            handler.postDelayed(this, 4500L)
+            if (popupWebView == null) {
+                injectInstagramTaskClick()
+            }
+            handler.postDelayed(this, 4000L)
         }
     }
 
@@ -124,7 +125,7 @@ class MainActivity : AppCompatActivity() {
                 val transport = resultMsg?.obj as? WebView.WebViewTransport
                 transport?.webView = newWeb
                 resultMsg?.sendToTarget()
-                updateStatus("Onglet tâche ouvert · Action auto dans 3s...")
+                updateStatus("IG ouvert · Action auto...")
                 return true
             }
 
@@ -139,7 +140,6 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): Boolean {
                 val url = request?.url?.toString() ?: return false
-                // Empêche d'ouvrir l'app externe Instagram/TikTok pour tout faire dans la WebView
                 if (url.startsWith("http://") || url.startsWith("https://")) {
                     return false
                 }
@@ -151,16 +151,12 @@ class MainActivity : AppCompatActivity() {
                 if (!isAutoRunning) return
 
                 if (isPopup) {
-                    updateStatus("Page cible chargée · Clic Follow/Like...")
                     handler.postDelayed({
-                        injectSocialActionClick(targetWebView)
-                        // Attendre 4s après le clic social puis fermer l'onglet et vérifier sur PR.SOCIAL
+                        injectInstagramActionClick(targetWebView)
                         handler.postDelayed({
                             closePopupWebView()
-                            stepPhase = 1
-                            updateStatus("Retour PR.SOCIAL · Vérification de la tâche...")
-                            injectPrSocialVerifyClick()
-                        }, 4000L)
+                            updateStatus("IG terminé · Tâche suivante...")
+                        }, 3500L)
                     }, 2500L)
                 }
             }
@@ -181,14 +177,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupControls() {
         btnLoadSite.setOnClickListener {
-            val rawUrl = etSiteUrl.text.toString().trim()
-            if (rawUrl.isEmpty()) {
-                Toast.makeText(this, "Entre une URL valide", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
+            val rawUrl = etSiteUrl.text.toString().trim().ifEmpty { "https://pr.social" }
             val finalUrl = normalizeUrl(rawUrl)
             etSiteUrl.setText(finalUrl)
-            updateStatus("Chargement de $finalUrl...")
+            updateStatus("Chargement $finalUrl...")
             webViewSite.loadUrl(finalUrl)
         }
 
@@ -227,24 +219,23 @@ class MainActivity : AppCompatActivity() {
 
         navTasks.setOnClickListener {
             highlightNav(navTasks)
-            clickElementByKeywords(webViewSite, listOf("earn", "tasks", "tâches", "gagner"))
+            clickElementByKeywords(webViewSite, listOf("instagram", "tasks", "tâches", "earn"))
         }
 
         navMyTasks.setOnClickListener {
             highlightNav(navMyTasks)
-            clickElementByKeywords(webViewSite, listOf("my tasks", "mes tâches", "history"))
+            clickElementByKeywords(webViewSite, listOf("my tasks", "mes tâches"))
         }
 
         navWallet.setOnClickListener {
             highlightNav(navWallet)
-            clickElementByKeywords(webViewSite, listOf("wallet", "portefeuille", "balance", "withdraw"))
+            clickElementByKeywords(webViewSite, listOf("wallet", "portefeuille", "balance"))
         }
     }
 
     private fun startAutomation() {
         isAutoRunning = true
-        stepPhase = 0
-        updateStatus("AUTO ON · Recherche et clic automatique sur PR.SOCIAL...")
+        updateStatus("AUTO IG ACTIF · Clic continu sur tâches Instagram...")
         startOverlayServiceSafely()
         handler.removeCallbacks(autoLoopRunnable)
         handler.post(autoLoopRunnable)
@@ -254,25 +245,11 @@ class MainActivity : AppCompatActivity() {
         isAutoRunning = false
         handler.removeCallbacks(autoLoopRunnable)
         closePopupWebView()
-        updateStatus("AUTO OFF · Arrêté")
+        updateStatus("AUTO IG ARRÊTÉ")
         stopOverlayServiceSafely()
     }
 
-    private fun executeAutoStep() {
-        // Si un onglet tâche est déjà ouvert, on le laisse finir son cycle
-        if (popupWebView != null) return
-
-        if (stepPhase == 1) {
-            updateStatus("Clic sur Vérifier / Confirmer...")
-            injectPrSocialVerifyClick()
-            stepPhase = 0
-        } else {
-            updateStatus("Recherche d'une tâche disponible...")
-            injectPrSocialTaskClick()
-        }
-    }
-
-    private fun injectPrSocialTaskClick() {
+    private fun injectInstagramTaskClick() {
         val js = """
             (function() {
                 function simulateMouseClick(el) {
@@ -290,32 +267,62 @@ class MainActivity : AppCompatActivity() {
                     });
                 }
 
-                const keywords = ['follow', 'like', 'subscribe', 'start', 'open', 'execute', 'do task', 'suivre', 'aimer', 'exécuter', 'ouvrir', 'démarrer', 'выполнить', 'подписаться', 'лайк'];
-                const candidates = Array.from(document.querySelectorAll('button, a.btn, a[role="button"], .task-btn, .btn-primary, .btn-success'));
-                for (const el of candidates) {
-                    const style = window.getComputedStyle(el);
-                    if (style.display === 'none' || style.visibility === 'hidden' || el.disabled) continue;
-                    const text = (el.innerText || el.textContent || '').trim().toLowerCase();
-                    if (!text || text.includes('skip') || text.includes('ignore') || text.includes('cancel') || text.includes('report')) continue;
-                    if (keywords.some(k => text === k || text.includes(k))) {
-                        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                        simulateMouseClick(el);
-                        return 'CLICKED:' + text;
+                const blockedPlatforms = ['tiktok', 'youtube', 'telegram', 'twitter', 'x.com', 'facebook', 'vk', 'twitch', 'discord', 'spotify'];
+                const actionWords = ['follow', 'like', 'suivre', 'aimer', 'start', 'open', 'execute', 'do task', 'démarrer', 'ouvrir', 'exécuter'];
+                const skipWords = ['skip', 'ignore', 'cancel', 'hide', 'passer', 'ignorer', 'annuler'];
+
+                const cards = Array.from(document.querySelectorAll('.task-item, .task-card, .card, tr, li, div'));
+                for (const card of cards) {
+                    const cardText = (card.innerText || '').toLowerCase();
+                    if (!cardText.includes('instagram')) continue;
+                    if (blockedPlatforms.some(p => cardText.includes(p))) continue;
+
+                    const buttons = Array.from(card.querySelectorAll('button, a, span[role="button"], div[role="button"]'));
+                    for (const btn of buttons) {
+                        const style = window.getComputedStyle(btn);
+                        if (style.display === 'none' || style.visibility === 'hidden' || btn.disabled) continue;
+                        const txt = (btn.innerText || btn.textContent || '').trim().toLowerCase();
+                        if (!txt || skipWords.some(s => txt.includes(s))) continue;
+                        if (actionWords.some(w => txt === w || txt.includes(w))) {
+                            btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            simulateMouseClick(btn);
+                            return 'IG_TASK_CLICKED:' + txt;
+                        }
                     }
                 }
-                return 'NO_TASK';
+
+                // Repli : bouton d'action direct si la page filtre déjà uniquement Instagram
+                const pageText = (document.body.innerText || '').toLowerCase();
+                if (pageText.includes('instagram')) {
+                    const fallbackBtns = Array.from(document.querySelectorAll('button, a.btn, a[role="button"]'));
+                    for (const btn of fallbackBtns) {
+                        const style = window.getComputedStyle(btn);
+                        if (style.display === 'none' || style.visibility === 'hidden' || btn.disabled) continue;
+                        const txt = (btn.innerText || btn.textContent || '').trim().toLowerCase();
+                        const context = ((btn.parentElement && btn.parentElement.innerText) || '').toLowerCase();
+                        if (blockedPlatforms.some(p => context.includes(p) || txt.includes(p))) continue;
+                        if (!txt || skipWords.some(s => txt.includes(s))) continue;
+                        if (actionWords.some(w => txt === w || txt.includes(w))) {
+                            btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            simulateMouseClick(btn);
+                            return 'IG_FALLBACK_CLICKED:' + txt;
+                        }
+                    }
+                }
+
+                return 'NO_IG_TASK';
             })();
         """.trimIndent()
 
         webViewSite.evaluateJavascript(js) { result ->
             val clean = result?.replace("\"", "").orEmpty()
-            if (clean.startsWith("CLICKED:")) {
-                updateStatus("Clic tâche : ${clean.removePrefix("CLICKED:")}")
+            if (clean.startsWith("IG_")) {
+                updateStatus("Clic tâche IG : ${clean.substringAfter(":")}")
             }
         }
     }
 
-    private fun injectPrSocialVerifyClick() {
+    private fun injectInstagramActionClick(targetWebView: WebView) {
         val js = """
             (function() {
                 function simulateMouseClick(el) {
@@ -333,80 +340,37 @@ class MainActivity : AppCompatActivity() {
                     });
                 }
 
-                const verifyWords = ['check', 'verify', 'confirm', 'done', 'complete', 'vérifier', 'confirmer', 'valider', 'проверить'];
-                const candidates = Array.from(document.querySelectorAll('button, a.btn, a[role="button"], .btn'));
-                for (const el of candidates) {
-                    const style = window.getComputedStyle(el);
-                    if (style.display === 'none' || style.visibility === 'hidden' || el.disabled) continue;
-                    const text = (el.innerText || el.textContent || '').trim().toLowerCase();
-                    if (verifyWords.some(k => text === k || text.includes(k))) {
-                        simulateMouseClick(el);
-                        return 'VERIFIED:' + text;
-                    }
-                }
-                return 'NO_VERIFY';
-            })();
-        """.trimIndent()
+                const followWords = ['follow', 'suivre'];
+                const alreadyWords = ['following', 'abonné', 'déjà abonné', 'requested', 'demandé'];
 
-        webViewSite.evaluateJavascript(js) { result ->
-            val clean = result?.replace("\"", "").orEmpty()
-            if (clean.startsWith("VERIFIED:")) {
-                updateStatus("Vérification cliquée : ${clean.removePrefix("VERIFIED:")}")
-            }
-        }
-    }
-
-    private fun injectSocialActionClick(targetWebView: WebView) {
-        val js = """
-            (function() {
-                function simulateMouseClick(el) {
-                    const rect = el.getBoundingClientRect();
-                    const x = rect.left + rect.width / 2;
-                    const y = rect.top + rect.height / 2;
-                    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(type => {
-                        el.dispatchEvent(new MouseEvent(type, {
-                            view: window,
-                            bubbles: true,
-                            cancelable: true,
-                            clientX: x,
-                            clientY: y
-                        }));
-                    });
-                }
-
-                // Boutons Instagram / TikTok / YouTube / X
-                const actionWords = ['follow', 'suivre', 's’abonner', "s'abonner", 'subscribe', 'like', 'j’aime', "j'aime"];
-                const alreadyDone = ['following', 'abonné', 'déjà abonné', 'requested', 'demandé', 'subscribed', 'unlike'];
-
-                const buttons = Array.from(document.querySelectorAll('button, div[role="button"], a[role="button"], span[role="button"]'));
+                const buttons = Array.from(document.querySelectorAll('button, div[role="button"], span[role="button"]'));
                 for (const btn of buttons) {
                     const txt = (btn.innerText || btn.getAttribute('aria-label') || '').trim().toLowerCase();
                     if (!txt) continue;
-                    if (alreadyDone.some(d => txt === d || txt.includes(d))) continue;
-                    if (actionWords.some(w => txt === w || txt === w + ' back')) {
+                    if (alreadyWords.some(a => txt === a || txt.includes(a))) continue;
+                    if (followWords.some(f => txt === f || txt === f + ' back')) {
                         simulateMouseClick(btn);
-                        return 'SOCIAL_CLICKED:' + txt;
+                        return 'IG_ACTION:' + txt;
                     }
                 }
 
-                // Bouton Like SVG sur Instagram (aria-label="Like" ou "J’aime")
                 const likeSvg = document.querySelector('svg[aria-label="Like"], svg[aria-label="J’aime"], svg[aria-label="J\'aime"]');
                 if (likeSvg) {
-                    const clickable = likeSvg.closest('button, div[role="button"]') || likeSvg.parentElement;
-                    if (clickable) {
-                        simulateMouseClick(clickable);
-                        return 'SOCIAL_CLICKED:like_svg';
+                    const target = likeSvg.closest('button, div[role="button"]') || likeSvg.parentElement;
+                    if (target) {
+                        simulateMouseClick(target);
+                        return 'IG_ACTION:like';
                     }
                 }
 
-                return 'NO_SOCIAL_BTN';
+                return 'NO_IG_ACTION';
             })();
         """.trimIndent()
 
         targetWebView.evaluateJavascript(js) { result ->
             val clean = result?.replace("\"", "").orEmpty()
-            if (clean.startsWith("SOCIAL_CLICKED:")) {
-                updateStatus("Action réseau exécutée : ${clean.removePrefix("SOCIAL_CLICKED:")}")
+            if (clean.startsWith("IG_ACTION:")) {
+                updateStatus("Action IG exécutée : ${clean.removePrefix("IG_ACTION:")}")
             }
         }
     }
