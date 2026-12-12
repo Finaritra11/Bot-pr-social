@@ -1,190 +1,114 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:app="http://schemas.android.com/apk/res/auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#0F1115">
 
-    <!-- Barre supérieure -->
+    <!-- Barre supérieure de contrôle -->
     <LinearLayout
-        android:id="@+id/filterBar"
+        android:id="@+id/topControlBar"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:padding="12dp"
+        android:background="#161920"
+        android:orientation="vertical"
+        android:padding="10dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
-        <TextView
-            android:id="@+id/tvFilterAll"
-            android:layout_width="0dp"
-            android:layout_height="44dp"
-            android:layout_marginEnd="8dp"
-            android:layout_weight="1"
-            android:background="#1A1D24"
-            android:gravity="center_vertical|start"
-            android:paddingHorizontal="14dp"
-            android:text="Instagram Auto"
-            android:textColor="#FFFFFF"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvFilterSort"
-            android:layout_width="0dp"
-            android:layout_height="44dp"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:background="#1A1D24"
-            android:gravity="center_vertical|start"
-            android:paddingHorizontal="14dp"
-            android:text="Likes &amp; Follows"
-            android:textColor="#E5E7EB"
-            android:textSize="14sp" />
-    </LinearLayout>
-
-    <!-- Bannière statut API -->
-    <LinearLayout
-        android:id="@+id/bannerAccount"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="12dp"
-        android:background="#161920"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="14dp"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/filterBar">
-
-        <TextView
-            android:id="@+id/tvNetworksInfo"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Prêt · En attente de démarrage"
-            android:textColor="#E5E7EB"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvLinkAccount"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Lier compte >"
-            android:textColor="#D97757"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <!-- Panneau de configuration Instagram -->
-    <LinearLayout
-        android:id="@+id/igConfigCard"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="12dp"
-        android:layout_marginTop="10dp"
-        android:background="#161920"
-        android:orientation="vertical"
-        android:padding="14dp"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/bannerAccount">
-
-        <EditText
-            android:id="@+id/etIgUsername"
-            android:layout_width="match_parent"
-            android:layout_height="46dp"
-            android:background="#0F1115"
-            android:hint="Nom d'utilisateur Instagram (ex: mon_compte)"
-            android:inputType="textNoSuggestions"
-            android:paddingHorizontal="12dp"
-            android:textColor="#FFFFFF"
-            android:textColorHint="#6B7280"
-            android:textSize="14sp" />
-
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <EditText
-                android:id="@+id/etServiceId"
+                android:id="@+id/etSiteUrl"
                 android:layout_width="0dp"
-                android:layout_height="46dp"
-                android:layout_marginEnd="8dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:background="#0F1115"
-                android:hint="Service ID (auto si vide)"
-                android:inputType="number"
-                android:paddingHorizontal="12dp"
+                android:hint="https://pr.social"
+                android:inputType="textUri"
+                android:paddingHorizontal="10dp"
+                android:text="https://pr.social"
                 android:textColor="#FFFFFF"
                 android:textColorHint="#6B7280"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
 
             <Button
-                android:id="@+id/btnLinkAccount"
+                android:id="@+id/btnLoadSite"
                 android:layout_width="wrap_content"
-                android:layout_height="46dp"
+                android:layout_height="42dp"
                 android:backgroundTint="#2563EB"
-                android:text="Lier IG"
-                android:textColor="#FFFFFF" />
+                android:text="Charger"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
         </LinearLayout>
+
+        <EditText
+            android:id="@+id/etProfileLink"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginTop="8dp"
+            android:background="#0F1115"
+            android:hint="Lien ou @nom du profil (ex: https://instagram.com/mon_compte)"
+            android:inputType="textNoSuggestions"
+            android:paddingHorizontal="10dp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#6B7280"
+            android:textSize="13sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal">
 
             <Button
-                android:id="@+id/btnStartBot"
+                android:id="@+id/btnStartAuto"
                 android:layout_width="0dp"
-                android:layout_height="48dp"
+                android:layout_height="44dp"
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:backgroundTint="#16A34A"
-                android:text="DÉMARRER"
+                android:text="AUTO ON"
                 android:textColor="#FFFFFF"
                 android:textStyle="bold" />
 
             <Button
-                android:id="@+id/btnStopBot"
+                android:id="@+id/btnStopAuto"
                 android:layout_width="0dp"
-                android:layout_height="48dp"
+                android:layout_height="44dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:backgroundTint="#DC2626"
-                android:text="ARRÊTER"
+                android:text="AUTO OFF"
                 android:textColor="#FFFFFF"
                 android:textStyle="bold" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvAutoStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Auto prêt · Connecte-toi sur le site puis appuie sur AUTO ON"
+            android:textColor="#9CA3AF"
+            android:textSize="12sp" />
     </LinearLayout>
 
-    <!-- Journal en direct des tâches -->
-    <ScrollView
-        android:id="@+id/scrollLogs"
+    <!-- WebView principale PR.SOCIAL -->
+    <WebView
+        android:id="@+id/webViewSite"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        android:layout_margin="12dp"
-        android:background="#12151C"
-        android:padding="12dp"
         app:layout_constraintBottom_toTopOf="@id/bottomNav"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/igConfigCard">
-
-        <TextView
-            android:id="@+id/tvLogs"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:text="Journal prêt...\n"
-            android:textColor="#D1D5DB"
-            android:textSize="12sp" />
-    </ScrollView>
+        app:layout_constraintTop_toBottomOf="@id/topControlBar" />
 
     <!-- Barre de navigation inférieure -->
     <com.google.android.material.bottomnavigation.BottomNavigationView
