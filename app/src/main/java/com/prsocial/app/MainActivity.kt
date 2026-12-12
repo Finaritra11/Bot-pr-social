@@ -228,13 +228,8 @@ class MainActivity : AppCompatActivity() {
                         appendLog("Réponse inattendue : $json")
                         nextWaitSeconds = 15
                     } else {
-                        appendLog("Commande #$orderId reçue -> $targetUrl")
-                        BotState.statusText = "Exécution tâche #$orderId"
-                        openTargetUrl(sns, targetUrl)
-
-                        countdownWait(recommendedDelaySec, "Validation #$orderId dans")
-
-                        if (BotState.isRunning && !BotState.isPaused) {
+                        appendLog("Commande #$orderId reçue -> $targetUrl
+      if (BotState.isRunning && !BotState.isPaused) {
                             verifyOrderCompletion(orderId, username, reward)
                         }
                         nextWaitSeconds = 5
