@@ -184,9 +184,11 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        if (FloatingOverlayService.overlayActive && !isRunning) {
+        if (FloatingOverlayService.overlayActive) {
             isRunning = true
             isPaused = false
+            handler.removeCallbacks(loopRunnable)
+            handler.postDelayed(loopRunnable, 500L)
         }
         if (!isRunning || isPaused) return
         executeStrictStep(event)
