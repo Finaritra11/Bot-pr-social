@@ -57,6 +57,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     private var currentStep = StepState.SELECT_TASK
     private var lastActionTime = 0L
     private var lastWaitingLogTime = 0L
+    private var lastHeartbeatLogTime = 0L
     private var lastClickedKey = ""
     private var lastClickedAt = 0L
 
@@ -108,13 +109,23 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     private val loopRunnable = object : Runnable {
         override fun run() {
+            val now = System.currentTimeMillis()
             if (FloatingOverlayService.overlayActive && !isRunning) {
                 isRunning = true
                 isPaused = false
             }
             if (isRunning && !isPaused) {
-                executeStrictStep(null)
+                if (now - lastHeartbeatLogTime >= 8000L) {
+                    lastHeartbeatLogTime = now
+                    publishLog("Boucle active (${currentStep.name})...")
+                }
+                try {
+                    executeStrictStep(null)
+                } catch (e: Exception) {
+                    publishLog("Erreur boucle : ${e.message ?: "inconnue"}")
+                }
             }
+            handler.removeCallbacks(this)
             handler.postDelayed(this, 1000L)
         }
     }
@@ -123,6 +134,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         currentStep = StepState.SELECT_TASK
         lastActionTime = 0L
         lastWaitingLogTime = 0L
+        lastHeartbeatLogTime = 0L
         lastClickedKey = ""
         lastClickedAt = 0L
         followClickedOnCurrentProfile = false
@@ -131,13 +143,13 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     private fun onRunningChanged(running: Boolean) {
+        handler.removeCallbacksAndMessages(null)
         handler.post {
             if (running) {
                 isPaused = false
                 resetInternalState()
                 updateFloat("Recherche tâche IG...", -1, -1, false)
                 publishLog("Étape 1/6 : recherche d'une tâche Instagram...")
-                handler.removeCallbacks(loopRunnable)
                 handler.post(loopRunnable)
             } else {
                 isPaused = false
