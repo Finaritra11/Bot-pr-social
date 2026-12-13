@@ -22,10 +22,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
         @Volatile
         var isRunning: Boolean = false
-            set(value) {
-                field = value
-                instance?.onRunningChanged(value)
-            }
 
         @Volatile
         var isPaused: Boolean = false
@@ -35,13 +31,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
         @Volatile
         var instance: PrSocialAccessibilityService? = null
-
-        fun resetState() {
-            isRunning = false
-            isPaused = false
-            completedTasksCount = 0
-            instance?.resetInternalState()
-        }
     }
 
     private enum class StepState {
@@ -54,6 +43,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private var activeSessionId: Long = -1L
     private var currentStep = StepState.SELECT_TASK
     private var lastActionTime = 0L
     private var lastWaitingLogTime = 0L
@@ -109,11 +99,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     private val loopRunnable = object : Runnable {
         override fun run() {
+            syncSessionState()
             val now = System.currentTimeMillis()
-            if (FloatingOverlayService.overlayActive && !isRunning) {
-                isRunning = true
-                isPaused = false
-            }
             if (isRunning && !isPaused) {
                 if (now - lastHeartbeatLogTime >= 8000L) {
                     lastHeartbeatLogTime = now
@@ -125,25 +112,35 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     publishLog("Erreur boucle : ${e.message ?: "inconnue"}")
                 }
             }
-            handler.removeCallbacks(this)
             handler.postDelayed(this, 1000L)
         }
     }
 
-    fun forceRestartLoop() {
-        handler.post {
-            isRunning = true
-            isPaused = false
+    private fun syncSessionState() {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefRunning = prefs.getBoolean("bot_running", false)
+        val prefPaused = prefs.getBoolean("bot_paused", false)
+        val sessionId = prefs.getLong("bot_session_id", 0L)
+
+        if (sessionId != activeSessionId) {
+            activeSessionId = sessionId
             resetInternalState()
-            updateFloat("Recherche tâche IG...", -1, -1, false)
-            publishLog("Étape 1/6 : recherche d'une tâche Instagram...")
-            handler.removeCallbacks(loopRunnable)
-            handler.post(loopRunnable)
+            if (prefRunning) {
+                publishLog("Session #$sessionId initialisée : recherche d'une tâche Instagram...")
+                updateFloat("Recherche tâche IG...", -1, -1, false)
+            }
         }
+
+        if (isRunning != prefRunning) {
+            isRunning = prefRunning
+            if (!isRunning) {
+                updateFloat("IG Bot · Arrêté", -1, -1, false)
+            }
+        }
+        isPaused = prefPaused
     }
 
     private fun resetInternalState() {
-        handler.removeCallbacks(loopRunnable)
         currentStep = StepState.SELECT_TASK
         lastActionTime = 0L
         lastWaitingLogTime = 0L
@@ -155,28 +152,11 @@ class PrSocialAccessibilityService : AccessibilityService() {
         backTriggeredForCurrentProfile = false
     }
 
-    private fun onRunningChanged(running: Boolean) {
-        handler.post {
-            if (running) {
-                isPaused = false
-                resetInternalState()
-                updateFloat("Recherche tâche IG...", -1, -1, false)
-                publishLog("Étape 1/6 : recherche d'une tâche Instagram...")
-                handler.removeCallbacks(loopRunnable)
-                handler.post(loopRunnable)
-            } else {
-                isPaused = false
-                resetInternalState()
-                updateFloat("IG Bot · Arrêté", -1, -1, false)
-                publishLog("Robot arrêté.")
-            }
-        }
-    }
-
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        resetInternalState()
+        activeSessionId = -1L
+        syncSessionState()
         publishLog("Service prêt · Boucle Instagram activée.")
         handler.removeCallbacks(loopRunnable)
         handler.postDelayed(loopRunnable, 1000L)
@@ -184,12 +164,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        if (FloatingOverlayService.overlayActive) {
-            isRunning = true
-            isPaused = false
-            handler.removeCallbacks(loopRunnable)
-            handler.postDelayed(loopRunnable, 500L)
-        }
+        instance = this
+        syncSessionState()
         if (!isRunning || isPaused) return
         executeStrictStep(event)
     }
@@ -257,6 +233,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
         if (dailyLimit > 0 && completedTasksCount >= dailyLimit) {
             isRunning = false
+            prefs.edit().putBoolean("bot_running", false).apply()
             publishLog("Limite journalière atteinte ($dailyLimit).")
             updateFloat("Limite atteinte", -1, -1, false)
             return
@@ -265,11 +242,13 @@ class PrSocialAccessibilityService : AccessibilityService() {
         if (longPauseEvery > 0 && completedTasksCount > 0 && completedTasksCount % longPauseEvery == 0) {
             completedTasksCount++
             isPaused = true
+            prefs.edit().putBoolean("bot_paused", true).apply()
             publishLog("Pause longue (45s) après $longPauseEvery tâches...")
             updateFloat("Pause longue 45s", -1, -1, false)
             handler.postDelayed({
                 if (isRunning) {
                     isPaused = false
+                    prefs.edit().putBoolean("bot_paused", false).apply()
                     lastActionTime = 0L
                     lastWaitingLogTime = 0L
                     publishLog("Reprise de la boucle.")
@@ -453,6 +432,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         lastActionTime = now
                         markClick(key, now)
                         completedTasksCount++
+                        prefs.edit().putInt("completed_tasks_count", completedTasksCount).apply()
                         clickNode(verifyNode, "5/6 Vérifier (#$completedTasksCount)")
                         publishLog("Étape 5/6 : clic sur 'Vérifier mon abonnement' (#$completedTasksCount).")
                         currentStep = StepState.CLICK_NEXT_TASK
@@ -704,6 +684,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     private fun publishLog(message: String) {
+        BotLogStore.add(message)
         val intent = Intent(ACTION_LOG).apply {
             setPackage(packageName)
             putExtra(EXTRA_LOG_MSG, message)
