@@ -120,15 +120,17 @@ class PrSocialAccessibilityService : AccessibilityService() {
             if (running) {
                 isPaused = false
                 currentStep = StepState.SELECT_TASK
-                lastActionTime = System.currentTimeMillis()
+                lastActionTime = 0L
+                lastWaitingLogTime = 0L
                 lastClickedKey = ""
                 lastClickedAt = 0L
                 followClickedOnCurrentProfile = false
                 followClickedAt = 0L
                 backTriggeredForCurrentProfile = false
                 handler.removeCallbacks(loopRunnable)
-                handler.postDelayed(loopRunnable, 1200L)
-                updateFloat("IG Bot · Actif", -1, -1, false)
+                handler.post(loopRunnable)
+                updateFloat("Recherche tâche IG...", -1, -1, false)
+                publishLog("Étape 1/6 : recherche d'une tâche Instagram...")
             } else {
                 followClickedOnCurrentProfile = false
                 followClickedAt = 0L
@@ -141,15 +143,15 @@ class PrSocialAccessibilityService : AccessibilityService() {
     private fun internalReset() {
         handler.removeCallbacksAndMessages(null)
         currentStep = StepState.SELECT_TASK
-        lastActionTime = System.currentTimeMillis()
+        lastActionTime = 0L
         lastWaitingLogTime = 0L
         lastClickedKey = ""
         lastClickedAt = 0L
         followClickedOnCurrentProfile = false
         followClickedAt = 0L
         backTriggeredForCurrentProfile = false
-        updateFloat("IG Bot · Réinitialisé", -1, -1, false)
-        publishLog("État du robot réinitialisé à l'étape 1/6.")
+        updateFloat("Recherche tâche IG...", -1, -1, false)
+        publishLog("État du robot réinitialisé · recherche d'une tâche Instagram...")
         handler.postDelayed(loopRunnable, 1200L)
     }
 
@@ -157,7 +159,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         currentStep = StepState.SELECT_TASK
-        lastActionTime = System.currentTimeMillis()
+        lastActionTime = 0L
+        lastWaitingLogTime = 0L
         publishLog("Service prêt · Boucle Instagram activée.")
         handler.removeCallbacks(loopRunnable)
         handler.postDelayed(loopRunnable, 1200L)
@@ -215,8 +218,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 if (isRunning) {
                     isPaused = false
                     lastActionTime = System.currentTimeMillis()
+                    lastWaitingLogTime = 0L
                     publishLog("Reprise de la boucle.")
-                    updateFloat("IG Bot · Actif", -1, -1, false)
+                    updateFloat("Recherche tâche IG...", -1, -1, false)
                 }
             }, 45_000L)
             return
@@ -236,7 +240,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             .coerceAtLeast(1000L)
 
         val now = System.currentTimeMillis()
-        if (now - lastActionTime < delayMs) return
+        if (lastActionTime > 0L && (now - lastActionTime) < delayMs) return
 
         val root = rootInActiveWindow ?: return
         val pkg = (event?.packageName?.toString() ?: root.packageName?.toString() ?: "").lowercase()
@@ -273,7 +277,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         currentStep = StepState.CLICK_START
                     }
                 } else {
-                    logWaiting(now, "Étape 1/6 : recherche d'une tâche Instagram...")
+                    updateFloat("Recherche tâche IG...", -1, -1, false)
+                    logWaiting(now, "Étape 1/6 : en attente d'une tâche Instagram...")
                 }
             }
 
