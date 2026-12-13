@@ -212,6 +212,9 @@ class MainActivity : AppCompatActivity() {
             PrSocialAccessibilityService.instance?.forceRestartLoop()
             startService(Intent(this, FloatingOverlayService::class.java))
             refreshAccessibilityStatus()
+            if (PrSocialAccessibilityService.instance == null) {
+                appendLog("Service non rattaché (instance=null). Désactive/réactive dans Accessibilité.")
+            }
             appendLog("Robot démarré (Instagram uniquement).")
         }
 
