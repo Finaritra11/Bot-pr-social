@@ -108,6 +108,10 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     private val loopRunnable = object : Runnable {
         override fun run() {
+            if (FloatingOverlayService.overlayActive && !isRunning) {
+                isRunning = true
+                isPaused = false
+            }
             if (isRunning && !isPaused) {
                 executeStrictStep(null)
             }
@@ -154,7 +158,12 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!isRunning || isPaused || event == null) return
+        if (event == null) return
+        if (FloatingOverlayService.overlayActive && !isRunning) {
+            isRunning = true
+            isPaused = false
+        }
+        if (!isRunning || isPaused) return
         executeStrictStep(event)
     }
 
