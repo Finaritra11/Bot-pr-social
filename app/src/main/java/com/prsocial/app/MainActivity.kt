@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,6 +22,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var btnStartBot: Button
     private lateinit var btnStopBot: Button
+    private lateinit var btnResetBot: Button
     private lateinit var tvServiceStatus: TextView
 
     private lateinit var btnEnableAccessibility: Button
@@ -87,6 +89,7 @@ class MainActivity : AppCompatActivity() {
     private fun bindViews() {
         btnStartBot = findViewById(R.id.btnStartBot)
         btnStopBot = findViewById(R.id.btnStopBot)
+        btnResetBot = findViewById(R.id.btnResetBot)
         tvServiceStatus = findViewById(R.id.tvServiceStatus)
 
         btnEnableAccessibility = findViewById(R.id.btnEnableAccessibility)
@@ -115,7 +118,27 @@ class MainActivity : AppCompatActivity() {
         etMaxDelay.setText(prefs.getInt("max_delay_sec", 6).toString())
         etLongPauseEvery.setText(prefs.getInt("long_pause_every", 40).toString())
         val speed = prefs.getString("speed_mode", "Normal") ?: "Normal"
-        tvSpeedInfo.text = "Vitesse active : $speed"
+        highlightSpeedButton(speed)
+    }
+
+    private fun highlightSpeedButton(activeMode: String) {
+        val allButtons = listOf(
+            "Prudent" to btnSpeedPrudent,
+            "Normal" to btnSpeedNormal,
+            "Rapide" to btnSpeedRapide,
+            "Turbo" to btnSpeedTurbo,
+            "Ultra Pro" to btnSpeedUltraPro
+        )
+        for ((mode, btn) in allButtons) {
+            if (mode.equals(activeMode, ignoreCase = true)) {
+                btn.setBackgroundColor(Color.parseColor("#7E22CE"))
+                btn.setTextColor(Color.parseColor("#FFFFFF"))
+            } else {
+                btn.setBackgroundColor(Color.parseColor("#1E293B"))
+                btn.setTextColor(Color.parseColor("#CBD5E1"))
+            }
+        }
+        tvSpeedInfo.text = "Vitesse active : $activeMode"
     }
 
     private fun saveSettings() {
@@ -146,7 +169,7 @@ class MainActivity : AppCompatActivity() {
             .edit()
             .putString("speed_mode", mode)
             .apply()
-        tvSpeedInfo.text = "Vitesse active : $mode"
+        highlightSpeedButton(mode)
         appendLog("Vitesse réglée sur $mode.")
     }
 
@@ -189,6 +212,16 @@ class MainActivity : AppCompatActivity() {
             stopService(Intent(this, FloatingOverlayService::class.java))
             refreshAccessibilityStatus()
             appendLog("Robot arrêté.")
+        }
+
+        btnResetBot.setOnClickListener {
+            PrSocialAccessibilityService.resetState()
+            stopService(Intent(this, FloatingOverlayService::class.java))
+            logBuilder.clear()
+            logBuilder.append("[Journal réinitialisé]")
+            tvLogs.text = logBuilder.toString()
+            refreshAccessibilityStatus()
+            Toast.makeText(this, "Robot réinitialisé", Toast.LENGTH_SHORT).show()
         }
 
         btnEnableAccessibility.setOnClickListener {
