@@ -71,7 +71,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        publishLog("Service d'accessibilité prêt (boucle Instagram).")
+        publishLog("Service d'accessibilité prêt.")
         handler.removeCallbacks(pollRunnable)
         handler.postDelayed(pollRunnable, 1400L)
     }
@@ -134,7 +134,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         val allTexts = collectAllTexts(root)
         val screenLower = allTexts.joinToString(" ").lowercase()
 
-        // ÉTAPE 4 : Dans Instagram (ou Insta Lite) -> cliquer Suivre puis revenir sur PR.SOCIAL
+        // 1. Dans Instagram / Insta Lite -> cliquer Suivre puis revenir sur PR.SOCIAL
         if (pkg.contains("instagram") || waitingOnInstagram) {
             if (!instagramActionDone) {
                 val followNode = findNodeByKeywords(
@@ -165,7 +165,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             return
         }
 
-        // ÉTAPE 6 : Après vérification ("En vérification") -> cliquer "Tâche suivante"
+        // 2. Après vérification -> cliquer "Tâche suivante"
         val nextTaskNode = findNodeByKeywords(root, listOf("tâche suivante", "tache suivante", "next task"))
         if (nextTaskNode != null && !isForbidden(getNodeText(nextTaskNode))) {
             val key = "next_task"
@@ -180,7 +180,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             return
         }
 
-        // ÉTAPE 5 : Tâche en cours -> cliquer "Vérifier mon abonnement"
+        // 3. Tâche en cours -> cliquer "Vérifier mon abonnement"
         val verifyNode = findNodeByKeywords(
             root,
             listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier")
@@ -197,25 +197,33 @@ class PrSocialAccessibilityService : AccessibilityService() {
             return
         }
 
-        // ÉTAPE 3 : Modale "En cours" avec lien Instagram -> cliquer la petite flèche ↗ (ou le lien instagram.com)
+        // 4. Modale "En cours" -> cliquer uniquement sur le LIEN Instagram (jamais la flèche)
         val isTaskInProgress = screenLower.contains("en cours") && screenLower.contains("instagram")
         if (isTaskInProgress) {
-            val arrowOrLinkNode = findInstagramOpenNode(root)
-            if (arrowOrLinkNode != null && !isForbidden(getNodeText(arrowOrLinkNode))) {
-                val key = "open_ig_arrow"
-                if (canRunStep(key, now)) {
-                    lastActionTime = now
-                    markStep(key, now)
-                    waitingOnInstagram = true
-                    instagramActionDone = false
-                    clickNode(arrowOrLinkNode, "Ouverture profil IG (↗)")
-                    publishLog("PR.SOCIAL : clic sur la flèche d'ouverture du profil Instagram.")
+            val key = "open_ig_link"
+            if (canRunStep(key, now)) {
+                val linkNode = findInstagramLinkOnlyNode(root)
+                lastActionTime = now
+                markStep(key, now)
+                waitingOnInstagram = true
+                instagramActionDone = false
+
+                if (linkNode != null) {
+                    clickInstagramLinkZone(linkNode)
+                } else {
+                    val screenRect = Rect()
+                    root.getBoundsInScreen(screenRect)
+                    val linkX = (screenRect.width() * 0.36f).toInt().coerceAtLeast(80)
+                    val linkY = findInstagramBoxCenterY(root, screenRect)
+                    updateFloat("Lien Instagram", linkX, linkY, true)
+                    tapAt(linkX.toFloat(), linkY.toFloat())
                 }
+                publishLog("PR.SOCIAL : clic sur le lien Instagram.")
             }
             return
         }
 
-        // ÉTAPE 2 : Modale ouverte sur une tâche Instagram -> cliquer "Commencer"
+        // 5. Modale tâche Instagram -> cliquer "Commencer"
         val startNode = findNodeByKeywords(root, listOf("commencer", "start"))
         if (startNode != null && !isForbidden(getNodeText(startNode))) {
             val key = "start_${getNodeText(startNode).lowercase()}"
@@ -228,7 +236,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             return
         }
 
-        // ÉTAPE 1 : Sur la liste des tâches -> cliquer uniquement une tâche "Abonnement sur Instagram"
+        // 6. Liste des tâches -> cliquer uniquement une tâche "Abonnement sur Instagram"
         val igTaskNode = findInstagramTaskListNode(root)
         if (igTaskNode != null && !isForbidden(getNodeText(igTaskNode))) {
             val label = getNodeText(igTaskNode)
@@ -246,6 +254,56 @@ class PrSocialAccessibilityService : AccessibilityService() {
             lastScanLogTime = now
             publishLog("En attente d'une tâche Instagram sur PR.SOCIAL...")
         }
+    }
+
+    private fun findInstagramLinkOnlyNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            val text = getNodeText(node).lowercase()
+            if (text.isNotEmpty() && !isForbidden(text) && !text.contains("↗")) {
+                if (text.contains("instagram.com") || text.contains("www.instagram") || text.startsWith("http")) {
+                    val rect = Rect()
+                    node.getBoundsInScreen(rect)
+                    if (!rect.isEmpty) {
+                        return node
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return null
+    }
+
+    private fun findInstagramBoxCenterY(root: AccessibilityNodeInfo, screenRect: Rect): Int {
+        val openStepNode = findNodeByKeywords(root, listOf("ouvrez le profil", "suivez-le"))
+        val confirmNode = findNodeByKeywords(root, listOf("confirmez votre abonnement"))
+        val openRect = Rect()
+        val confirmRect = Rect()
+        openStepNode?.getBoundsInScreen(openRect)
+        confirmNode?.getBoundsInScreen(confirmRect)
+
+        if (!openRect.isEmpty && !confirmRect.isEmpty && confirmRect.top > openRect.bottom) {
+            return (openRect.bottom + confirmRect.top) / 2
+        }
+        return (screenRect.height() * 0.68f).toInt().coerceAtLeast(200)
+    }
+
+    private fun clickInstagramLinkZone(node: AccessibilityNodeInfo) {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        // Clique sur la partie gauche/centrale du lien texte, loin de la flèche à droite
+        val linkX = (rect.left + (rect.width() * 0.35f)).toInt().coerceAtLeast(rect.left + 12)
+        val linkY = rect.centerY()
+
+        updateFloat("Lien Instagram", linkX, linkY, true)
+        if (linkX > 0 && linkY > 0) {
+            tapAt(linkX.toFloat(), linkY.toFloat())
+        }
+        performClickOnHierarchy(node)
     }
 
     private fun findInstagramTaskListNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -268,42 +326,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private fun findInstagramOpenNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        // 1. Chercher d'abord le caractère flèche ↗ ou un lien/texte instagram.com
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        var fallbackIgNode: AccessibilityNodeInfo? = null
-        while (queue.isNotEmpty()) {
-            val node = queue.removeFirst()
-            val text = getNodeText(node).lowercase()
-            if (text.isEmpty() || isForbidden(text)) {
-                for (i in 0 until node.childCount) {
-                    node.getChild(i)?.let { queue.add(it) }
-                }
-                continue
-            }
-            val rect = Rect()
-            node.getBoundsInScreen(rect)
-            if (!rect.isEmpty) {
-                if (text.contains("↗") || text.contains("open") || text.contains("ouvrir")) {
-                    return node
-                }
-                if (text.contains("instagram.com") || text.contains("www.instagram")) {
-                    // La petite flèche ↗ est souvent située à droite de la zone du lien
-                    val arrowX = rect.right - ((rect.width() * 0.15f).toInt().coerceAtLeast(18))
-                    val arrowY = rect.centerY()
-                    return node.apply {
-                        // On garde la référence et tapAt ciblera la zone flèche si nécessaire
-                    }
-                }
-            }
-            for (i in 0 until node.childCount) {
-                node.getChild(i)?.let { queue.add(it) }
-            }
-        }
-        return fallbackIgNode
-    }
-
     private fun canRunStep(key: String, now: Long): Boolean {
         return key != lastStepKey || (now - lastStepTime) > 3500L
     }
@@ -313,32 +335,26 @@ class PrSocialAccessibilityService : AccessibilityService() {
         lastStepTime = now
     }
 
-    private fun clickNode(node: AccessibilityNodeInfo, stepLabel: String) {
-        val rect = Rect()
-        node.getBoundsInScreen(rect)
-        val rawLabel = getNodeText(node).lowercase()
-
-        val clickX = if (rawLabel.contains("instagram.com") || rawLabel.contains("www.instagram")) {
-            rect.right - ((rect.width() * 0.14f).toInt().coerceAtLeast(20))
-        } else {
-            rect.centerX()
-        }
-        val clickY = rect.centerY()
-
-        updateFloat(stepLabel, clickX, clickY, true)
-
+    private fun performClickOnHierarchy(node: AccessibilityNodeInfo) {
         var current: AccessibilityNodeInfo? = node
         while (current != null) {
             if (current.isClickable) {
                 current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                if (clickX > 0 && clickY > 0) {
-                    tapAt(clickX.toFloat(), clickY.toFloat())
-                }
                 return
             }
             current = current.parent
         }
         node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    private fun clickNode(node: AccessibilityNodeInfo, stepLabel: String) {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        val clickX = rect.centerX()
+        val clickY = rect.centerY()
+
+        updateFloat(stepLabel, clickX, clickY, true)
+        performClickOnHierarchy(node)
         if (clickX > 0 && clickY > 0) {
             tapAt(clickX.toFloat(), clickY.toFloat())
         }
