@@ -143,6 +143,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     private fun resetInternalState() {
+        handler.removeCallbacks(loopRunnable)
         currentStep = StepState.SELECT_TASK
         lastActionTime = 0L
         lastWaitingLogTime = 0L
@@ -166,7 +167,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
             } else {
                 isPaused = false
                 resetInternalState()
-                handler.removeCallbacks(loopRunnable)
                 updateFloat("IG Bot · Arrêté", -1, -1, false)
                 publishLog("Robot arrêté.")
             }
