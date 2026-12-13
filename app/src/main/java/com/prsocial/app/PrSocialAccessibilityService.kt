@@ -441,7 +441,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             val node = queue.removeFirst()
             val text = getNodeText(node).lowercase()
             if (text.isNotEmpty() && !isForbidden(text) && !text.contains("↗")) {
-                if (text.contains("instagram.com") || text.contains("www.instagram") || text.startsWith("http")) {
+                if (text.contains("instagram.com") || text.contains("www.instagram") || text.contains("http")) {
                     val rect = Rect()
                     node.getBoundsInScreen(rect)
                     if (!rect.isEmpty) {
@@ -516,4 +516,84 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     private fun updateFloat(text: String, x: Int, y: Int, showCursor: Boolean) {
         val intent = Intent(FloatingOverlayService.ACTION_UPDATE_FLOAT).apply {
-      
+                val intent = Intent(FloatingOverlayService.ACTION_UPDATE_FLOAT).apply {
+            setPackage(packageName)
+            putExtra(FloatingOverlayService.EXTRA_FLOAT_TEXT, text)
+            putExtra(FloatingOverlayService.EXTRA_CURSOR_X, x)
+            putExtra(FloatingOverlayService.EXTRA_CURSOR_Y, y)
+            putExtra(FloatingOverlayService.EXTRA_SHOW_CURSOR, showCursor)
+        }
+        sendBroadcast(intent)
+    }
+
+    private fun isForbidden(text: String): Boolean {
+        val lower = text.trim().lowercase()
+        return forbiddenTexts.any { lower.contains(it) }
+    }
+
+    private fun getNodeText(node: AccessibilityNodeInfo): String {
+        return (node.text?.toString() ?: node.contentDescription?.toString() ?: "").trim()
+    }
+
+    private fun findNodeByKeywords(
+        root: AccessibilityNodeInfo,
+        keywords: List<String>
+    ): AccessibilityNodeInfo? {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            val label = getNodeText(node).lowercase()
+            if (label.isNotEmpty() && !isForbidden(label)) {
+                if (keywords.any { kw -> label == kw || label.contains(kw) }) {
+                    val rect = Rect()
+                    node.getBoundsInScreen(rect)
+                    if (!rect.isEmpty) {
+                        return node
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return null
+    }
+
+    private fun collectAllTexts(root: AccessibilityNodeInfo): List<String> {
+        val result = mutableListOf<String>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            val t = getNodeText(node)
+            if (t.isNotEmpty()) {
+                result.add(t)
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return result
+    }
+
+    private fun publishLog(message: String) {
+        val intent = Intent(ACTION_LOG).apply {
+            setPackage(packageName)
+            putExtra(EXTRA_LOG_MSG, message)
+        }
+        sendBroadcast(intent)
+    }
+
+    override fun onInterrupt() {
+        publishLog("Service interrompu.")
+    }
+
+    override fun onDestroy() {
+        if (instance === this) {
+            instance = null
+        }
+        handler.removeCallbacks(loopRunnable)
+        super.onDestroy()
+    }
+    }
