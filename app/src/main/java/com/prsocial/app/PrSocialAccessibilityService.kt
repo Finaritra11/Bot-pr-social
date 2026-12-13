@@ -31,9 +31,11 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var lastActionTime = 0L
+    private var lastScanLogTime = 0L
     private var waitingOnInstagram = false
     private var instagramActionDone = false
-    private var lastClickedFingerprint = ""
+    private var lastActionKey = ""
+    private var lastActionTimestamp = 0L
 
     private val forbiddenTexts = listOf(
         "le lien ne marche pas",
@@ -42,13 +44,42 @@ class PrSocialAccessibilityService : AccessibilityService() {
         "link does not work"
     )
 
+    private val blockedPlatforms = listOf(
+        "tiktok",
+        "youtube",
+        "telegram",
+        "twitter",
+        "x.com",
+        "facebook",
+        "vk",
+        "twitch",
+        "discord",
+        "spotify"
+    )
+
+    private val pollRunnable = object : Runnable {
+        override fun run() {
+            if (isRunning && !isPaused) {
+                processCurrentScreen(null)
+            }
+            handler.postDelayed(this, 1500L)
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         publishLog("Service d'accessibilité connecté.")
+        handler.removeCallbacks(pollRunnable)
+        handler.postDelayed(pollRunnable, 1500L)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!isRunning || isPaused || event == null) return
+        processCurrentScreen(event)
+    }
+
+    private fun processCurrentScreen(event: AccessibilityEvent?) {
+        if (!isRunning || isPaused) return
 
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val dailyLimit = prefs.getInt("daily_limit", 0)
@@ -96,9 +127,11 @@ class PrSocialAccessibilityService : AccessibilityService() {
         if (now - lastActionTime < delayMs) return
 
         val root = rootInActiveWindow ?: return
-        val pkg = (event.packageName?.toString() ?: root.packageName?.toString() ?: "").lowercase()
+        val pkg = (event?.packageName?.toString() ?: root.packageName?.toString() ?: "").lowercase()
         val allTexts = collectAllTexts(root).map { it.lowercase() }
+        val fullScreenText = allTexts.joinToString(" ")
 
+        // 1. Sur Instagram : suivre / aimer puis revenir sur PR.SOCIAL
         if (pkg.contains("instagram") || waitingOnInstagram) {
             if (!instagramActionDone) {
                 val actionNode = findClickableNodeByKeywords(
@@ -119,6 +152,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                                 updateFloat("Retour PR.SOCIAL", -1, -1, false)
                             }
                         }, 1500L)
+                        return
                     }
                 }
             } else if (!pkg.contains("instagram")) {
@@ -128,11 +162,23 @@ class PrSocialAccessibilityService : AccessibilityService() {
             return
         }
 
+        // Ignorer l'écran si une autre plateforme non-Instagram est explicitement affichée
+        val mentionsInstagram = fullScreenText.contains("instagram") || fullScreenText.contains("abonnement sur instagram")
+        val mentionsOtherPlatformOnly = !mentionsInstagram && blockedPlatforms.any { fullScreenText.contains(it) }
+        if (mentionsOtherPlatformOnly) {
+            return
+        }
+
+        // 2. Sur PR.SOCIAL : « Continuer » ou « Vérifier mon abonnement »
         val continueNode = findClickableNodeByKeywords(root, listOf("continuer", "continue"))
         if (continueNode != null && !isForbidden(getNodeText(continueNode))) {
-            lastActionTime = now
-            performNodeOrGestureClick(continueNode, "Continuer")
-            publishLog("PR.SOCIAL : clic sur 'Continuer'.")
+            val key = "continue_${getNodeText(continueNode).lowercase()}"
+            if (canTriggerAction(key, now)) {
+                lastActionTime = now
+                recordAction(key, now)
+                performNodeOrGestureClick(continueNode, "Continuer")
+                publishLog("PR.SOCIAL : clic sur 'Continuer'.")
+            }
             return
         }
 
@@ -141,10 +187,10 @@ class PrSocialAccessibilityService : AccessibilityService() {
             listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier", "check")
         )
         if (verifyNode != null && !isForbidden(getNodeText(verifyNode))) {
-            val fp = "verify_${getNodeText(verifyNode)}_${allTexts.size}"
-            if (fp != lastClickedFingerprint) {
+            val key = "verify_${getNodeText(verifyNode).lowercase()}"
+            if (canTriggerAction(key, now)) {
                 lastActionTime = now
-                lastClickedFingerprint = fp
+                recordAction(key, now)
                 performNodeOrGestureClick(verifyNode, "Vérification (${completedTasksCount + 1})")
                 completedTasksCount++
                 publishLog("PR.SOCIAL : vérification cliquée ($completedTasksCount).")
@@ -152,26 +198,38 @@ class PrSocialAccessibilityService : AccessibilityService() {
             return
         }
 
-        val hasInstagramTask = allTexts.any {
-            it.contains("abonnement sur instagram") || it.contains("instagram")
-        }
-        if (hasInstagramTask) {
-            val startNode = findClickableNodeByKeywords(
-                root,
-                listOf("commencer", "start", "exécuter", "executer")
-            )
-            if (startNode != null && !isForbidden(getNodeText(startNode))) {
-                val fp = "start_${getNodeText(startNode)}_${allTexts.size}"
-                if (fp != lastClickedFingerprint) {
-                    lastActionTime = now
-                    lastClickedFingerprint = fp
-                    waitingOnInstagram = true
-                    instagramActionDone = false
-                    performNodeOrGestureClick(startNode, "Commencer IG")
-                    publishLog("PR.SOCIAL : clic sur 'Commencer' (Instagram).")
-                }
+        // 3. Lancer une tâche Instagram : « Commencer », « Suivre », « Ouvrir », « Exécuter »
+        val startNode = findClickableNodeByKeywords(
+            root,
+            listOf("commencer", "start", "exécuter", "executer", "ouvrir", "suivre", "follow")
+        )
+        if (startNode != null && !isForbidden(getNodeText(startNode)) && !isAlreadyFollowedText(getNodeText(startNode))) {
+            val label = getNodeText(startNode)
+            val key = "start_${label.lowercase()}"
+            if (canTriggerAction(key, now)) {
+                lastActionTime = now
+                recordAction(key, now)
+                waitingOnInstagram = true
+                instagramActionDone = false
+                performNodeOrGestureClick(startNode, "Tâche IG : $label")
+                publishLog("PR.SOCIAL : clic sur '$label'.")
             }
+            return
         }
+
+        if (now - lastScanLogTime > 8000L) {
+            lastScanLogTime = now
+            publishLog("Scan en cours... aucune tâche cliquable détectée sur cet écran.")
+        }
+    }
+
+    private fun canTriggerAction(key: String, now: Long): Boolean {
+        return key != lastActionKey || (now - lastActionTimestamp) > 4000L
+    }
+
+    private fun recordAction(key: String, now: Long) {
+        lastActionKey = key
+        lastActionTimestamp = now
     }
 
     private fun performNodeOrGestureClick(node: AccessibilityNodeInfo, stepLabel: String) {
@@ -247,7 +305,11 @@ class PrSocialAccessibilityService : AccessibilityService() {
             val label = getNodeText(node).lowercase()
             if (label.isNotEmpty() && !isForbidden(label)) {
                 if (keywords.any { kw -> label == kw || label.contains(kw) }) {
-                    return node
+                    val rect = Rect()
+                    node.getBoundsInScreen(rect)
+                    if (!rect.isEmpty) {
+                        return node
+                    }
                 }
             }
             for (i in 0 until node.childCount) {
@@ -284,5 +346,10 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         publishLog("Service interrompu.")
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(pollRunnable)
+        super.onDestroy()
     }
 }
