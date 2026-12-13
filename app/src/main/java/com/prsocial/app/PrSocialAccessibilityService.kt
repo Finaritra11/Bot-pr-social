@@ -18,6 +18,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         const val PREFS_NAME = "prsocial_bot_prefs"
         const val ACTION_LOG = "com.prsocial.app.ACTION_BOT_LOG"
         const val EXTRA_LOG_MSG = "extra_log_msg"
+        const val CHROME_PACKAGE = "com.android.chrome"
 
         @Volatile
         var isRunning: Boolean = false
@@ -50,8 +51,12 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var currentStep = StepState.SELECT_TASK
+
     private var lastActionTime = 0L
+    private var currentTargetWaitMs = 2000L
+    private var lastCountdownDisplaySec = -1
     private var lastWaitingLogTime = 0L
+
     private var lastClickedKey = ""
     private var lastClickedAt = 0L
 
@@ -103,17 +108,62 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     private val loopRunnable = object : Runnable {
         override fun run() {
+            val intervalMs = getLoopIntervalMs()
             if (isRunning && !isPaused) {
                 executeStrictStep(null)
             }
-            handler.postDelayed(this, 1400L)
+            handler.postDelayed(this, intervalMs)
         }
+    }
+
+    private fun getSpeedMultiplier(speedMode: String): Double {
+        return when (speedMode) {
+            "Prudent" -> 1.5
+            "Normal" -> 1.0
+            "Rapide" -> 0.72
+            "Turbo" -> 0.50
+            "Ultra Pro" -> 0.35
+            else -> 1.0
+        }
+    }
+
+    private fun getLoopIntervalMs(): Long {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val speedMode = prefs.getString("speed_mode", "Normal") ?: "Normal"
+        return when (speedMode) {
+            "Prudent" -> 1400L
+            "Normal" -> 1000L
+            "Rapide" -> 700L
+            "Turbo" -> 500L
+            "Ultra Pro" -> 350L
+            else -> 1000L
+        }
+    }
+
+    private fun computeSyncedDelayMs(prefs: android.content.SharedPreferences): Long {
+        val minDelaySec = prefs.getInt("min_delay_sec", 3).coerceAtLeast(1)
+        val maxDelaySec = prefs.getInt("max_delay_sec", 6).coerceAtLeast(minDelaySec)
+        val speedMode = prefs.getString("speed_mode", "Normal") ?: "Normal"
+        val mult = getSpeedMultiplier(speedMode)
+
+        val baseMs = Random.nextInt(minDelaySec, maxDelaySec + 1) * 1000L
+        val minAllowedMs = when (speedMode) {
+            "Ultra Pro" -> 350L
+            "Turbo" -> 500L
+            "Rapide" -> 750L
+            "Normal" -> 1000L
+            "Prudent" -> 1400L
+            else -> 1000L
+        }
+        return (baseMs * mult).toLong().coerceAtLeast(minAllowedMs)
     }
 
     private fun internalReset() {
         handler.removeCallbacksAndMessages(null)
         currentStep = StepState.SELECT_TASK
         lastActionTime = 0L
+        currentTargetWaitMs = 1000L
+        lastCountdownDisplaySec = -1
         lastWaitingLogTime = 0L
         lastClickedKey = ""
         lastClickedAt = 0L
@@ -122,16 +172,18 @@ class PrSocialAccessibilityService : AccessibilityService() {
         backTriggeredForCurrentProfile = false
         updateFloat("IG Bot · Réinitialisé", -1, -1, false)
         publishLog("État du robot réinitialisé à l'étape 1/6.")
-        handler.postDelayed(loopRunnable, 1400L)
+        handler.postDelayed(loopRunnable, getLoopIntervalMs())
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         currentStep = StepState.SELECT_TASK
-        publishLog("Service prêt · Boucle Instagram activée.")
+        lastActionTime = System.currentTimeMillis()
+        currentTargetWaitMs = computeSyncedDelayMs(getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
+        publishLog("Service prêt · Retour Chrome direct & vitesse synchronisée.")
         handler.removeCallbacks(loopRunnable)
-        handler.postDelayed(loopRunnable, 1400L)
+        handler.postDelayed(loopRunnable, getLoopIntervalMs())
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -139,13 +191,32 @@ class PrSocialAccessibilityService : AccessibilityService() {
         executeStrictStep(event)
     }
 
+    private fun bringChromeToFrontImmediately(): Boolean {
+        return try {
+            val launchIntent = packageManager.getLaunchIntentForPackage(CHROME_PACKAGE)
+            if (launchIntent != null) {
+                launchIntent.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+                startActivity(launchIntent)
+                true
+            } else {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                false
+            }
+        } catch (_: Exception) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            false
+        }
+    }
+
     private fun executeStrictStep(event: AccessibilityEvent?) {
         if (!isRunning || isPaused) return
 
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val dailyLimit = prefs.getInt("daily_limit", 0)
-        val minDelaySec = prefs.getInt("min_delay_sec", 3).coerceAtLeast(1)
-        val maxDelaySec = prefs.getInt("max_delay_sec", 6).coerceAtLeast(minDelaySec)
         val longPauseEvery = prefs.getInt("long_pause_every", 40)
         val speedMode = prefs.getString("speed_mode", "Normal") ?: "Normal"
 
@@ -159,33 +230,38 @@ class PrSocialAccessibilityService : AccessibilityService() {
         if (longPauseEvery > 0 && completedTasksCount > 0 && completedTasksCount % longPauseEvery == 0) {
             completedTasksCount++
             isPaused = true
-            publishLog("Pause longue (45s) après $longPauseEvery tâches...")
-            updateFloat("Pause longue 45s", -1, -1, false)
+            val pauseDurationMs = (45_000L * getSpeedMultiplier(speedMode)).toLong().coerceAtLeast(10_000L)
+            val pauseSec = (pauseDurationMs / 1000L).toInt()
+            publishLog("Pause longue (${pauseSec}s · $speedMode) après $longPauseEvery tâches...")
+            updateFloat("Pause ${pauseSec}s", -1, -1, false)
             handler.postDelayed({
                 if (isRunning) {
                     isPaused = false
-                    publishLog("Reprise de la boucle.")
-                    updateFloat("IG Bot · Actif", -1, -1, false)
+                    lastActionTime = System.currentTimeMillis()
+                    currentTargetWaitMs = computeSyncedDelayMs(prefs)
+                    lastCountdownDisplaySec = -1
+                    publishLog("Reprise de la boucle ($speedMode).")
+                    updateFloat("IG Bot · $speedMode", -1, -1, false)
                 }
-            }, 45_000L)
+            }, pauseDurationMs)
             return
         }
 
-        val speedFactor = when (speedMode) {
-            "Prudent" -> 1.5
-            "Normal" -> 1.0
-            "Rapide" -> 0.75
-            "Turbo" -> 0.55
-            "Ultra Pro" -> 0.4
-            else -> 1.0
-        }
-
-        val delayMs = ((Random.nextInt(minDelaySec, maxDelaySec + 1) * 1000L) * speedFactor)
-            .toLong()
-            .coerceAtLeast(1100L)
-
         val now = System.currentTimeMillis()
-        if (now - lastActionTime < delayMs) return
+        if (currentTargetWaitMs <= 0L) {
+            currentTargetWaitMs = computeSyncedDelayMs(prefs)
+        }
+        val elapsedMs = now - lastActionTime
+        val remainingMs = currentTargetWaitMs - elapsedMs
+
+        if (remainingMs > 0L) {
+            val remainingSec = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+            if (remainingSec != lastCountdownDisplaySec) {
+                lastCountdownDisplaySec = remainingSec
+                updateFloat("Attente ${remainingSec}s · $speedMode", -1, -1, false)
+            }
+            return
+        }
 
         val root = rootInActiveWindow ?: return
         val pkg = (event?.packageName?.toString() ?: root.packageName?.toString() ?: "").lowercase()
@@ -214,11 +290,11 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 if (taskNode != null && !isForbidden(getNodeText(taskNode))) {
                     val label = getNodeText(taskNode)
                     val key = "1_task_${label.lowercase()}"
-                    if (canClick(key, now)) {
-                        lastActionTime = now
+                    if (canClick(key, now, speedMode)) {
+                        commitActionTiming(now, prefs)
                         markClick(key, now)
-                        clickNode(taskNode, "1/6 Tâche IG")
-                        publishLog("Étape 1/6 : tâche Instagram sélectionnée '$label'.")
+                        clickNode(taskNode, "1/6 Tâche IG · $speedMode")
+                        publishLog("Étape 1/6 : tâche Instagram '$label' ($speedMode).")
                         currentStep = StepState.CLICK_START
                     }
                 } else {
@@ -231,11 +307,11 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 val startNode = findNodeByKeywords(root, listOf("commencer", "start"))
                 if (startNode != null && !isForbidden(getNodeText(startNode))) {
                     val key = "2_start"
-                    if (canClick(key, now)) {
-                        lastActionTime = now
+                    if (canClick(key, now, speedMode)) {
+                        commitActionTiming(now, prefs)
                         markClick(key, now)
-                        clickNode(startNode, "2/6 Commencer")
-                        publishLog("Étape 2/6 : clic sur 'Commencer'.")
+                        clickNode(startNode, "2/6 Commencer · $speedMode")
+                        publishLog("Étape 2/6 : clic 'Commencer' ($speedMode).")
                         currentStep = StepState.CLICK_IG_LINK
                     }
                 } else {
@@ -250,22 +326,22 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 }
                 val linkNode = findInstagramLinkOnlyNode(root)
                 val key = "3_ig_link"
-                if (canClick(key, now)) {
-                    lastActionTime = now
+                if (canClick(key, now, speedMode)) {
+                    commitActionTiming(now, prefs)
                     markClick(key, now)
                     followClickedOnCurrentProfile = false
                     backTriggeredForCurrentProfile = false
                     if (linkNode != null) {
-                        clickLinkLeftZone(linkNode, "3/6 Lien Instagram")
+                        clickLinkLeftZone(linkNode, "3/6 Lien IG · $speedMode")
                     } else {
                         val r = Rect()
                         root.getBoundsInScreen(r)
                         val x = (r.width() * 0.34f).toInt().coerceAtLeast(80)
                         val y = computeLinkBoxY(root, r)
-                        updateFloat("3/6 Lien Instagram", x, y, true)
+                        updateFloat("3/6 Lien IG · $speedMode", x, y, true)
                         tapAt(x.toFloat(), y.toFloat())
                     }
-                    publishLog("Étape 3/6 : clic sur le lien Instagram.")
+                    publishLog("Étape 3/6 : clic sur le lien Instagram ($speedMode).")
                     currentStep = StepState.FOLLOW_AND_BACK
                 }
             }
@@ -277,7 +353,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         followClickedOnCurrentProfile = false
                         backTriggeredForCurrentProfile = false
                     } else {
-                        logWaiting(now, "Étape 4/6 : en attente de l'ouverture d'Instagram...")
+                        logWaiting(now, "Étape 4/6 : ouverture d'Instagram...")
                     }
                     return
                 }
@@ -287,49 +363,53 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     if (followBtn != null) {
                         val label = getNodeText(followBtn)
                         val key = "4_follow_btn"
-                        if (canClick(key, now)) {
-                            lastActionTime = now
+                        if (canClick(key, now, speedMode)) {
+                            commitActionTiming(now, prefs)
                             markClick(key, now)
                             followClickedOnCurrentProfile = true
                             followClickedAt = now
-                            clickNode(followBtn, "4/6 $label")
-                            publishLog("Étape 4/6 : clic sur '$label' dans Instagram.")
+                            clickNode(followBtn, "4/6 $label · $speedMode")
+                            publishLog("Étape 4/6 : clic '$label' sur Instagram ($speedMode).")
                         }
                     } else if (hasConfirmedFollowedState(allTexts)) {
                         followClickedOnCurrentProfile = true
                         followClickedAt = now
-                        publishLog("Étape 4/6 : compte déjà suivi.")
+                        publishLog("Étape 4/6 : déjà suivi, retour immédiat vers Chrome.")
                     } else {
                         logWaiting(now, "Étape 4/6 : recherche du bouton 'Suivre'...")
                     }
                 } else if (!backTriggeredForCurrentProfile) {
+                    val minFollowWaitMs = (1200L * getSpeedMultiplier(speedMode)).toLong().coerceAtLeast(450L)
                     val stateConfirmed = hasConfirmedFollowedState(allTexts)
-                    val safetyElapsed = (now - followClickedAt) >= 2200L
-                    if (stateConfirmed || safetyElapsed) {
+                    val followWaitElapsed = (now - followClickedAt) >= minFollowWaitMs
+                    if (stateConfirmed || followWaitElapsed) {
                         backTriggeredForCurrentProfile = true
-                        lastActionTime = now
-                        updateFloat("4/6 Retour PR.SOCIAL", -1, -1, false)
-                        publishLog("Étape 4/6 : retour vers PR.SOCIAL.")
-                        performGlobalAction(GLOBAL_ACTION_BACK)
+                        commitActionTiming(now, prefs)
+                        updateFloat("4/6 Retour Chrome · $speedMode", -1, -1, false)
+                        publishLog("Étape 4/6 : retour immédiat vers Chrome.")
+                        bringChromeToFrontImmediately()
                         currentStep = StepState.CLICK_VERIFY
                     }
                 }
             }
 
             StepState.CLICK_VERIFY -> {
-                if (isOnInstagramApp) return
+                if (isOnInstagramApp) {
+                    bringChromeToFrontImmediately()
+                    return
+                }
                 val verifyNode = findNodeByKeywords(
                     root,
                     listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier")
                 )
                 if (verifyNode != null && !isForbidden(getNodeText(verifyNode))) {
                     val key = "5_verify"
-                    if (canClick(key, now)) {
-                        lastActionTime = now
+                    if (canClick(key, now, speedMode)) {
+                        commitActionTiming(now, prefs)
                         markClick(key, now)
                         completedTasksCount++
                         clickNode(verifyNode, "5/6 Vérifier (#$completedTasksCount)")
-                        publishLog("Étape 5/6 : clic sur 'Vérifier mon abonnement' (#$completedTasksCount).")
+                        publishLog("Étape 5/6 : clic 'Vérifier mon abonnement' (#$completedTasksCount).")
                         currentStep = StepState.CLICK_NEXT_TASK
                     }
                 } else {
@@ -338,15 +418,18 @@ class PrSocialAccessibilityService : AccessibilityService() {
             }
 
             StepState.CLICK_NEXT_TASK -> {
-                if (isOnInstagramApp) return
+                if (isOnInstagramApp) {
+                    bringChromeToFrontImmediately()
+                    return
+                }
                 val nextNode = findNodeByKeywords(root, listOf("tâche suivante", "tache suivante", "next task"))
                 if (nextNode != null && !isForbidden(getNodeText(nextNode))) {
                     val key = "6_next"
-                    if (canClick(key, now)) {
-                        lastActionTime = now
+                    if (canClick(key, now, speedMode)) {
+                        commitActionTiming(now, prefs)
                         markClick(key, now)
                         clickNode(nextNode, "6/6 Tâche suivante")
-                        publishLog("Étape 6/6 : clic sur 'Tâche suivante' -> boucle 1/6.")
+                        publishLog("Étape 6/6 : clic 'Tâche suivante' -> étape 1/6.")
                         currentStep = StepState.SELECT_TASK
                     }
                 } else if (hasNode(root, listOf("abonnement sur instagram"))) {
@@ -356,6 +439,12 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 }
             }
         }
+    }
+
+    private fun commitActionTiming(now: Long, prefs: android.content.SharedPreferences) {
+        lastActionTime = now
+        currentTargetWaitMs = computeSyncedDelayMs(prefs)
+        lastCountdownDisplaySec = -1
     }
 
     private fun findExactFollowButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -400,8 +489,16 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun canClick(key: String, now: Long): Boolean {
-        return key != lastClickedKey || (now - lastClickedAt) > 2500L
+    private fun canClick(key: String, now: Long, speedMode: String): Boolean {
+        val minSameKeyGapMs = when (speedMode) {
+            "Ultra Pro" -> 700L
+            "Turbo" -> 1000L
+            "Rapide" -> 1400L
+            "Normal" -> 2000L
+            "Prudent" -> 2800L
+            else -> 2000L
+        }
+        return key != lastClickedKey || (now - lastClickedAt) > minSameKeyGapMs
     }
 
     private fun markClick(key: String, now: Long) {
@@ -468,7 +565,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
         return (screenRect.height() * 0.68f).toInt().coerceAtLeast(200)
     }
-    
+
     private fun clickLinkLeftZone(node: AccessibilityNodeInfo, label: String) {
         val rect = Rect()
         node.getBoundsInScreen(rect)
