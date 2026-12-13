@@ -1,162 +1,335 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0F1115"
-    android:orientation="vertical">
+    android:background="#080B16"
+    android:fillViewport="true">
 
-    <!-- Barre supérieure de contrôle -->
     <LinearLayout
-        android:id="@+id/topControlBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#161920"
         android:orientation="vertical"
-        android:padding="10dp">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <EditText
-                android:id="@+id/etSiteUrl"
-                android:layout_width="0dp"
-                android:layout_height="42dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:background="#0F1115"
-                android:hint="https://pr.social"
-                android:inputType="textUri"
-                android:paddingHorizontal="10dp"
-                android:text="https://pr.social"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#6B7280"
-                android:textSize="13sp" />
-
-            <Button
-                android:id="@+id/btnLoadSite"
-                android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:text="Charger"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <EditText
-            android:id="@+id/etProfileLink"
-            android:layout_width="match_parent"
-            android:layout_height="42dp"
-            android:layout_marginTop="8dp"
-            android:background="#0F1115"
-            android:hint="Lien ou @nom du profil (ex: https://instagram.com/mon_compte)"
-            android:inputType="textNoSuggestions"
-            android:paddingHorizontal="10dp"
-            android:textColor="#FFFFFF"
-            android:textColorHint="#6B7280"
-            android:textSize="13sp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/btnStartAuto"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:text="AUTO ON"
-                android:textColor="#FFFFFF"
-                android:textStyle="bold" />
-
-            <Button
-                android:id="@+id/btnStopAuto"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:text="AUTO OFF"
-                android:textColor="#FFFFFF"
-                android:textStyle="bold" />
-        </LinearLayout>
+        android:padding="14dp">
 
         <TextView
-            android:id="@+id/tvAutoStatus"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="Auto prêt · Connecte-toi sur le site puis appuie sur AUTO ON"
-            android:textColor="#9CA3AF"
-            android:textSize="12sp" />
-    </LinearLayout>
+            android:text="PARAMÈTRES"
+            android:textColor="#FFFFFF"
+            android:textSize="20sp"
+            android:textStyle="bold" />
 
-    <!-- WebView principale PR.SOCIAL -->
-    <WebView
-        android:id="@+id/webViewSite"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            android:text="Réglages du robot Instagram PR.SOCIAL"
+            android:textColor="#94A3B8"
+            android:textSize="13sp" />
 
-    <!-- Barre de navigation inférieure simple -->
-    <HorizontalScrollView
-        android:id="@+id/bottomNav"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="#14171D"
-        android:fillViewport="true"
-        android:scrollbars="none">
-
+        <!-- CONTRÔLE PRINCIPAL -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:gravity="center"
-            android:orientation="horizontal">
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            android:background="#0F172A"
+            android:orientation="vertical"
+            android:padding="14dp">
 
             <TextView
-                android:id="@+id/navHome"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="Accueil"
-                android:textColor="#9CA3AF"
-                android:textSize="12sp" />
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:text="| CONTRÔLE"
+                android:textColor="#38BDF8"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnStartBot"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="#16A34A"
+                    android:text="DÉMARRER"
+                    android:textColor="#FFFFFF"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnStopBot"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:background="#DC2626"
+                    android:text="ARRÊTER"
+                    android:textColor="#FFFFFF"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <TextView
-                android:id="@+id/navTasks"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="Tâches"
+                android:id="@+id/tvServiceStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Accessibilité : vérification..."
+                android:textColor="#E2E8F0"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- OUTILS -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            android:background="#0F172A"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:text="| OUTILS"
+                android:textColor="#38BDF8"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnEnableAccessibility"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginBottom="8dp"
+                android:background="#1E293B"
+                android:text="ACTIVER L'ACCESSIBILITÉ"
+                android:textColor="#38BDF8"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnBatteryBg"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginBottom="8dp"
+                android:background="#1E293B"
+                android:text="AUTORISER L'ARRIÈRE-PLAN (BATTERIE)"
+                android:textColor="#38BDF8"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnToggleLogs"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:background="#312E81"
+                android:text="AFFICHER / MASQUER LE JOURNAL"
                 android:textColor="#FFFFFF"
-                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- VITESSE DU ROBOT -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            android:background="#0F172A"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:text="| VITESSE DU ROBOT"
+                android:textColor="#38BDF8"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnSpeedPrudent"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="3dp"
+                    android:layout_weight="1"
+                    android:background="#1E293B"
+                    android:text="Prudent"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnSpeedNormal"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="3dp"
+                    android:layout_weight="1"
+                    android:background="#1E293B"
+                    android:text="Normal"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnSpeedRapide"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="3dp"
+                    android:layout_weight="1"
+                    android:background="#1E293B"
+                    android:text="Rapide"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnSpeedTurbo"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="3dp"
+                    android:layout_weight="1"
+                    android:background="#1E293B"
+                    android:text="Turbo"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnSpeedUltraPro"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:background="#7E22CE"
+                    android:text="Ultra Pro"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvSpeedInfo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Vitesse active : Normal"
+                android:textColor="#94A3B8"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- PROTECTION DU COMPTE INSTAGRAM -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            android:background="#0F172A"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:text="| PROTECTION DU COMPTE INSTAGRAM"
+                android:textColor="#38BDF8"
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/navMyTasks"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="Mes tâches"
-                android:textColor="#9CA3AF"
-                android:textSize="12sp" />
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Limite de tâches par jour (0 = illimité)"
+                android:textColor="#CBD5E1"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/etDailyLimit"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="10dp"
+                android:background="#1E293B"
+                android:inputType="number"
+                android:padding="10dp"
+                android:text="0"
+                android:textColor="#FFFFFF" />
 
             <TextView
-                android:id="@+id/navWallet"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="Portefeuille"
-                android:textColor="#9CA3AF"
-                android:textSize="12sp" />
-        </LinearLayout>
-    </HorizontalScrollView>
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Attente minimale entre deux tâches (s)"
+                android:textColor="#CBD5E1"
+                android:textSize="13sp" />
 
-</LinearLayout>
+            <EditText
+                android:id="@+id/etMinDelay"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="10dp"
+                android:background="#1E293B"
+                android:inputType="number"
+                android:padding="10dp"
+                android:text="3"
+                android:textColor="#FFFFFF" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Attente maximale entre deux tâches (s)"
+                android:textColor="#CBD5E1"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/etMaxDelay"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="10dp"
+                android:background="#1E293B"
+                android:inputType="number"
+                android:padding="10dp"
+                android:text="6"
+                android:textColor="#FFFFFF" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Pause longue toutes les N tâches (0 = jamais)"
+                android:textColor="#CBD5E1"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/etLongPauseEvery"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="12dp"
+                android:background="#1E293B"
+                android:inputType="number"
+                android:padding="10dp"
+                android:text="40"
+                android:textColor="#FFFFFF" />
+
+            <Button
+                android:id="@+id/btnSaveSettings"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:background="#2563EB"
+                android:text="ENREGISTRER LES RÉGLAGES"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- JOURNAL -->
+        <TextView
+            android:id="@+id/tvLogs"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#0F172A"
+            android:padding="12dp"
+            android:text="[Journal prêt]"
+            android:textColor="#A7F3D0"
+            android:textSize="12sp"
+            android:visibility="visible" />
+
+    </LinearLayout>
+</ScrollView>
