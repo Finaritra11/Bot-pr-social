@@ -24,7 +24,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         var isRunning: Boolean = false
             set(value) {
                 field = value
-                instance?.applyRunningState(value)
+                instance?.onRunningChanged(value)
             }
 
         @Volatile
@@ -40,7 +40,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             isRunning = false
             isPaused = false
             completedTasksCount = 0
-            instance?.internalReset()
+            instance?.resetInternalState()
         }
     }
 
@@ -111,48 +111,11 @@ class PrSocialAccessibilityService : AccessibilityService() {
             if (isRunning && !isPaused) {
                 executeStrictStep(null)
             }
-            if (isRunning) {
-                handler.postDelayed(this, 1000L)
-            }
+            handler.postDelayed(this, 1000L)
         }
     }
 
-    private fun scheduleLoop(immediate: Boolean) {
-        handler.removeCallbacks(loopRunnable)
-        if (immediate) {
-            handler.post(loopRunnable)
-        } else {
-            handler.postDelayed(loopRunnable, 1000L)
-        }
-    }
-
-    private fun applyRunningState(running: Boolean) {
-        handler.post {
-            if (running) {
-                isPaused = false
-                currentStep = StepState.SELECT_TASK
-                lastActionTime = 0L
-                lastWaitingLogTime = 0L
-                lastClickedKey = ""
-                lastClickedAt = 0L
-                followClickedOnCurrentProfile = false
-                followClickedAt = 0L
-                backTriggeredForCurrentProfile = false
-                updateFloat("Recherche tâche IG...", -1, -1, false)
-                publishLog("Étape 1/6 : recherche d'une tâche Instagram...")
-                scheduleLoop(immediate = true)
-            } else {
-                handler.removeCallbacks(loopRunnable)
-                followClickedOnCurrentProfile = false
-                followClickedAt = 0L
-                backTriggeredForCurrentProfile = false
-                updateFloat("IG Bot · Arrêté", -1, -1, false)
-            }
-        }
-    }
-
-    private fun internalReset() {
-        handler.removeCallbacks(loopRunnable)
+    private fun resetInternalState() {
         currentStep = StepState.SELECT_TASK
         lastActionTime = 0L
         lastWaitingLogTime = 0L
@@ -161,19 +124,33 @@ class PrSocialAccessibilityService : AccessibilityService() {
         followClickedOnCurrentProfile = false
         followClickedAt = 0L
         backTriggeredForCurrentProfile = false
-        updateFloat("Recherche tâche IG...", -1, -1, false)
-        publishLog("Étape 1/6 : recherche d'une tâche Instagram...")
-        scheduleLoop(immediate = false)
+    }
+
+    private fun onRunningChanged(running: Boolean) {
+        handler.post {
+            if (running) {
+                isPaused = false
+                resetInternalState()
+                updateFloat("Recherche tâche IG...", -1, -1, false)
+                publishLog("Étape 1/6 : recherche d'une tâche Instagram...")
+                handler.removeCallbacks(loopRunnable)
+                handler.post(loopRunnable)
+            } else {
+                isPaused = false
+                resetInternalState()
+                updateFloat("IG Bot · Arrêté", -1, -1, false)
+                publishLog("Robot arrêté.")
+            }
+        }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        currentStep = StepState.SELECT_TASK
-        lastActionTime = 0L
-        lastWaitingLogTime = 0L
+        resetInternalState()
         publishLog("Service prêt · Boucle Instagram activée.")
-        scheduleLoop(immediate = false)
+        handler.removeCallbacks(loopRunnable)
+        handler.postDelayed(loopRunnable, 1000L)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -257,11 +234,10 @@ class PrSocialAccessibilityService : AccessibilityService() {
             handler.postDelayed({
                 if (isRunning) {
                     isPaused = false
-                    lastActionTime = System.currentTimeMillis()
+                    lastActionTime = 0L
                     lastWaitingLogTime = 0L
                     publishLog("Reprise de la boucle.")
                     updateFloat("Recherche tâche IG...", -1, -1, false)
-                    scheduleLoop(immediate = true)
                 }
             }, 45_000L)
             return
