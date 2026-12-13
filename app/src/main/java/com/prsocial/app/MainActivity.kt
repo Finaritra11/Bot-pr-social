@@ -50,7 +50,7 @@ class MainActivity : AppCompatActivity() {
             if (popupWebView == null) {
                 injectInstagramTaskClick()
             }
-            handler.postDelayed(this, 4000L)
+            handler.postDelayed(this, 3500L)
         }
     }
 
@@ -125,7 +125,7 @@ class MainActivity : AppCompatActivity() {
                 val transport = resultMsg?.obj as? WebView.WebViewTransport
                 transport?.webView = newWeb
                 resultMsg?.sendToTarget()
-                updateStatus("IG ouvert · Action auto...")
+                updateStatus("Insta ouvert · Clic auto...")
                 return true
             }
 
@@ -155,9 +155,9 @@ class MainActivity : AppCompatActivity() {
                         injectInstagramActionClick(targetWebView)
                         handler.postDelayed({
                             closePopupWebView()
-                            updateStatus("IG terminé · Tâche suivante...")
-                        }, 3500L)
-                    }, 2500L)
+                            updateStatus("Insta ok · Suite...")
+                        }, 3000L)
+                    }, 2000L)
                 }
             }
         }
@@ -235,7 +235,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startAutomation() {
         isAutoRunning = true
-        updateStatus("AUTO IG ACTIF · Clic continu sur tâches Instagram...")
+        updateStatus("AUTO ON · Clic tâches Instagram...")
         startOverlayServiceSafely()
         handler.removeCallbacks(autoLoopRunnable)
         handler.post(autoLoopRunnable)
@@ -245,7 +245,7 @@ class MainActivity : AppCompatActivity() {
         isAutoRunning = false
         handler.removeCallbacks(autoLoopRunnable)
         closePopupWebView()
-        updateStatus("AUTO IG ARRÊTÉ")
+        updateStatus("AUTO OFF")
         stopOverlayServiceSafely()
     }
 
@@ -286,38 +286,36 @@ class MainActivity : AppCompatActivity() {
                         if (actionWords.some(w => txt === w || txt.includes(w))) {
                             btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
                             simulateMouseClick(btn);
-                            return 'IG_TASK_CLICKED:' + txt;
+                            return 'CLICKED:' + txt;
                         }
                     }
                 }
 
-                // Repli : bouton d'action direct si la page filtre déjà uniquement Instagram
-                const pageText = (document.body.innerText || '').toLowerCase();
-                if (pageText.includes('instagram')) {
-                    const fallbackBtns = Array.from(document.querySelectorAll('button, a.btn, a[role="button"]'));
-                    for (const btn of fallbackBtns) {
-                        const style = window.getComputedStyle(btn);
-                        if (style.display === 'none' || style.visibility === 'hidden' || btn.disabled) continue;
-                        const txt = (btn.innerText || btn.textContent || '').trim().toLowerCase();
-                        const context = ((btn.parentElement && btn.parentElement.innerText) || '').toLowerCase();
-                        if (blockedPlatforms.some(p => context.includes(p) || txt.includes(p))) continue;
-                        if (!txt || skipWords.some(s => txt.includes(s))) continue;
-                        if (actionWords.some(w => txt === w || txt.includes(w))) {
-                            btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                            simulateMouseClick(btn);
-                            return 'IG_FALLBACK_CLICKED:' + txt;
-                        }
+                const fallbackBtns = Array.from(document.querySelectorAll('button, a.btn, a[role="button"]'));
+                for (const btn of fallbackBtns) {
+                    const style = window.getComputedStyle(btn);
+                    if (style.display === 'none' || style.visibility === 'hidden' || btn.disabled) continue;
+                    const txt = (btn.innerText || btn.textContent || '').trim().toLowerCase();
+                    const context = ((btn.parentElement && btn.parentElement.innerText) || '').toLowerCase();
+                    if (blockedPlatforms.some(p => context.includes(p) || txt.includes(p))) continue;
+                    if (!txt || skipWords.some(s => txt.includes(s))) continue;
+                    if (actionWords.some(w => txt === w || txt.includes(w))) {
+                        btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        simulateMouseClick(btn);
+                        return 'CLICKED:' + txt;
                     }
                 }
 
-                return 'NO_IG_TASK';
+                return 'SCANNING';
             })();
         """.trimIndent()
 
         webViewSite.evaluateJavascript(js) { result ->
             val clean = result?.replace("\"", "").orEmpty()
-            if (clean.startsWith("IG_")) {
-                updateStatus("Clic tâche IG : ${clean.substringAfter(":")}")
+            if (clean.startsWith("CLICKED:")) {
+                updateStatus("Clic IG : ${clean.removePrefix("CLICKED:")}")
+            } else {
+                updateStatus("AUTO ON · Recherche tâche IG...")
             }
         }
     }
@@ -350,7 +348,7 @@ class MainActivity : AppCompatActivity() {
                     if (alreadyWords.some(a => txt === a || txt.includes(a))) continue;
                     if (followWords.some(f => txt === f || txt === f + ' back')) {
                         simulateMouseClick(btn);
-                        return 'IG_ACTION:' + txt;
+                        return 'ACTION:' + txt;
                     }
                 }
 
@@ -359,18 +357,18 @@ class MainActivity : AppCompatActivity() {
                     const target = likeSvg.closest('button, div[role="button"]') || likeSvg.parentElement;
                     if (target) {
                         simulateMouseClick(target);
-                        return 'IG_ACTION:like';
+                        return 'ACTION:like';
                     }
                 }
 
-                return 'NO_IG_ACTION';
+                return 'NONE';
             })();
         """.trimIndent()
 
         targetWebView.evaluateJavascript(js) { result ->
             val clean = result?.replace("\"", "").orEmpty()
-            if (clean.startsWith("IG_ACTION:")) {
-                updateStatus("Action IG exécutée : ${clean.removePrefix("IG_ACTION:")}")
+            if (clean.startsWith("ACTION:")) {
+                updateStatus("Action IG : ${clean.removePrefix("ACTION:")}")
             }
         }
     }
