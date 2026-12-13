@@ -78,6 +78,7 @@ class MainActivity : AppCompatActivity() {
         if (FloatingOverlayService.overlayActive && !PrSocialAccessibilityService.isRunning) {
             PrSocialAccessibilityService.isPaused = false
             PrSocialAccessibilityService.isRunning = true
+            PrSocialAccessibilityService.instance?.forceRestartLoop()
         }
         refreshAccessibilityStatus()
     }
@@ -208,6 +209,7 @@ class MainActivity : AppCompatActivity() {
             }
             PrSocialAccessibilityService.isPaused = false
             PrSocialAccessibilityService.isRunning = true
+            PrSocialAccessibilityService.instance?.forceRestartLoop()
             startService(Intent(this, FloatingOverlayService::class.java))
             refreshAccessibilityStatus()
             appendLog("Robot démarré (Instagram uniquement).")
