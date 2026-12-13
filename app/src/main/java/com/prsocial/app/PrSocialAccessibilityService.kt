@@ -22,6 +22,10 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
         @Volatile
         var isRunning: Boolean = false
+            set(value) {
+                field = value
+                instance?.onRunningStateChanged(value)
+            }
 
         @Volatile
         var isPaused: Boolean = false
@@ -116,6 +120,29 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun onRunningStateChanged(running: Boolean) {
+        handler.post {
+            if (running) {
+                isPaused = false
+                currentStep = StepState.SELECT_TASK
+                lastActionTime = System.currentTimeMillis()
+                currentTargetWaitMs = computeSyncedDelayMs(getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
+                lastCountdownDisplaySec = -1
+                followClickedOnCurrentProfile = false
+                followClickedAt = 0L
+                backTriggeredForCurrentProfile = false
+                handler.removeCallbacks(loopRunnable)
+                handler.postDelayed(loopRunnable, getLoopIntervalMs())
+                updateFloat("IG Bot · Actif", -1, -1, false)
+            } else {
+                lastCountdownDisplaySec = -1
+                followClickedOnCurrentProfile = false
+                backTriggeredForCurrentProfile = false
+                updateFloat("IG Bot · Arrêté", -1, -1, false)
+            }
+        }
+    }
+
     private fun getSpeedMultiplier(speedMode: String): Double {
         return when (speedMode) {
             "Prudent" -> 1.5
@@ -161,8 +188,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
     private fun internalReset() {
         handler.removeCallbacksAndMessages(null)
         currentStep = StepState.SELECT_TASK
-        lastActionTime = 0L
-        currentTargetWaitMs = 1000L
+        lastActionTime = System.currentTimeMillis()
+        currentTargetWaitMs = computeSyncedDelayMs(getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
         lastCountdownDisplaySec = -1
         lastWaitingLogTime = 0L
         lastClickedKey = ""
