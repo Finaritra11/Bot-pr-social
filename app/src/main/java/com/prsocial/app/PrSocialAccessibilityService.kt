@@ -129,7 +129,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         currentStep = StepState.SELECT_TASK
-        publishLog("Service prêt · Démarche stricte en boucle activée.")
+        publishLog("Service prêt · Boucle Instagram activée.")
         handler.removeCallbacks(loopRunnable)
         handler.postDelayed(loopRunnable, 1400L)
     }
@@ -269,7 +269,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     currentStep = StepState.FOLLOW_AND_BACK
                 }
             }
-
+            
             StepState.FOLLOW_AND_BACK -> {
                 if (!isOnInstagramApp) {
                     if (hasNode(root, listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier"))) {
@@ -293,14 +293,14 @@ class PrSocialAccessibilityService : AccessibilityService() {
                             followClickedOnCurrentProfile = true
                             followClickedAt = now
                             clickNode(followBtn, "4/6 $label")
-                            publishLog("Étape 4/6 : clic ciblé sur le bouton '$label' dans Instagram.")
+                            publishLog("Étape 4/6 : clic sur '$label' dans Instagram.")
                         }
                     } else if (hasConfirmedFollowedState(allTexts)) {
                         followClickedOnCurrentProfile = true
                         followClickedAt = now
                         publishLog("Étape 4/6 : compte déjà suivi.")
                     } else {
-                        logWaiting(now, "Étape 4/6 : recherche du bouton 'Suivre' sur le profil Instagram...")
+                        logWaiting(now, "Étape 4/6 : recherche du bouton 'Suivre'...")
                     }
                 } else if (!backTriggeredForCurrentProfile) {
                     val stateConfirmed = hasConfirmedFollowedState(allTexts)
@@ -309,7 +309,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         backTriggeredForCurrentProfile = true
                         lastActionTime = now
                         updateFloat("4/6 Retour PR.SOCIAL", -1, -1, false)
-                        publishLog("Étape 4/6 : abonnement confirmé, retour sur PR.SOCIAL.")
+                        publishLog("Étape 4/6 : retour vers PR.SOCIAL.")
                         performGlobalAction(GLOBAL_ACTION_BACK)
                         currentStep = StepState.CLICK_VERIFY
                     }
@@ -329,7 +329,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         markClick(key, now)
                         completedTasksCount++
                         clickNode(verifyNode, "5/6 Vérifier (#$completedTasksCount)")
-                        publishLog("Étape 5/6 : clic sur 'Vérifier mon abonnement' (total : $completedTasksCount).")
+                        publishLog("Étape 5/6 : clic sur 'Vérifier mon abonnement' (#$completedTasksCount).")
                         currentStep = StepState.CLICK_NEXT_TASK
                     }
                 } else {
@@ -346,7 +346,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         lastActionTime = now
                         markClick(key, now)
                         clickNode(nextNode, "6/6 Tâche suivante")
-                        publishLog("Étape 6/6 : clic sur 'Tâche suivante' -> retour étape 1/6.")
+                        publishLog("Étape 6/6 : clic sur 'Tâche suivante' -> boucle 1/6.")
                         currentStep = StepState.SELECT_TASK
                     }
                 } else if (hasNode(root, listOf("abonnement sur instagram"))) {
@@ -380,8 +380,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     private fun hasConfirmedFollowedState(texts: List<String>): Boolean {
         return texts.any { raw ->
-            val lower = raw.trim().lowercase()
-            lower in confirmedFollowedLabels
+            raw.trim().lowercase() in confirmedFollowedLabels
         }
     }
 
@@ -469,7 +468,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
         return (screenRect.height() * 0.68f).toInt().coerceAtLeast(200)
     }
-
+    
     private fun clickLinkLeftZone(node: AccessibilityNodeInfo, label: String) {
         val rect = Rect()
         node.getBoundsInScreen(rect)
@@ -516,7 +515,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     private fun updateFloat(text: String, x: Int, y: Int, showCursor: Boolean) {
         val intent = Intent(FloatingOverlayService.ACTION_UPDATE_FLOAT).apply {
-                val intent = Intent(FloatingOverlayService.ACTION_UPDATE_FLOAT).apply {
             setPackage(packageName)
             putExtra(FloatingOverlayService.EXTRA_FLOAT_TEXT, text)
             putExtra(FloatingOverlayService.EXTRA_CURSOR_X, x)
@@ -596,4 +594,4 @@ class PrSocialAccessibilityService : AccessibilityService() {
         handler.removeCallbacks(loopRunnable)
         super.onDestroy()
     }
-    }
+}
