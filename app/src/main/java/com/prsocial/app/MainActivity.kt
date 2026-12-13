@@ -43,13 +43,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSaveSettings: Button
     private lateinit var tvLogs: TextView
 
-    private val logBuilder = StringBuilder("[Journal prêt]")
     private var receiverRegistered = false
 
     private val logReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val msg = intent?.getStringExtra(PrSocialAccessibilityService.EXTRA_LOG_MSG) ?: return
-            appendLog(msg)
+            BotLogStore.add(msg)
+            renderLogs()
         }
     }
 
@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity() {
         bindViews()
         loadSavedSettings()
         setupListeners()
+        renderLogs()
         refreshAccessibilityStatus()
     }
 
@@ -75,11 +76,7 @@ class MainActivity : AppCompatActivity() {
             )
             receiverRegistered = true
         }
-        if (FloatingOverlayService.overlayActive && !PrSocialAccessibilityService.isRunning) {
-            PrSocialAccessibilityService.isPaused = false
-            PrSocialAccessibilityService.isRunning = true
-            PrSocialAccessibilityService.instance?.forceRestartLoop()
-        }
+        renderLogs()
         refreshAccessibilityStatus()
     }
 
@@ -189,6 +186,61 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun startBotSession(resetCounter: Boolean = false) {
+        val prefs = getSharedPreferences(PrSocialAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
+        val nextSession = prefs.getLong("bot_session_id", 1L) + 1L
+        val editor = prefs.edit()
+            .putBoolean("bot_running", true)
+            .putBoolean("bot_paused", false)
+            .putLong("bot_session_id", nextSession)
+        if (resetCounter) {
+            editor.putInt("completed_tasks_count", 0)
+            PrSocialAccessibilityService.completedTasksCount = 0
+        }
+        editor.apply()
+
+        PrSocialAccessibilityService.isPaused = false
+        PrSocialAccessibilityService.isRunning = true
+
+        if (PrSocialAccessibilityService.instance == null && isAccessibilityServiceEnabled()) {
+            appendLog("Binder accessibilité inactif : bascule rapide sans redémarrage...")
+            Toast.makeText(
+                this,
+                "Décoche puis recoche PR.SOCIAL dans Accessibilité (sans redémarrer)",
+                Toast.LENGTH_LONG
+            ).show()
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+
+        startService(Intent(this, FloatingOverlayService::class.java))
+        refreshAccessibilityStatus()
+        appendLog("Robot démarré (session #$nextSession, Instagram uniquement).")
+    }
+
+    private fun stopBotSession(clearLogs: Boolean = false) {
+        val prefs = getSharedPreferences(PrSocialAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean("bot_running", false)
+            .putBoolean("bot_paused", false)
+            .apply()
+
+        FloatingOverlayService.overlayActive = false
+        PrSocialAccessibilityService.isRunning = false
+        PrSocialAccessibilityService.isPaused = false
+        stopService(Intent(this, FloatingOverlayService::class.java))
+
+        if (clearLogs) {
+            prefs.edit().putInt("completed_tasks_count", 0).apply()
+            PrSocialAccessibilityService.completedTasksCount = 0
+            BotLogStore.clear("[Journal réinitialisé]")
+            renderLogs()
+            Toast.makeText(this, "Robot réinitialisé", Toast.LENGTH_SHORT).show()
+        } else {
+            appendLog("Robot arrêté.")
+        }
+        refreshAccessibilityStatus()
+    }
+
     private fun setupListeners() {
         btnStartBot.setOnClickListener {
             saveSettings()
@@ -207,34 +259,15 @@ class MainActivity : AppCompatActivity() {
                 )
                 return@setOnClickListener
             }
-            PrSocialAccessibilityService.isPaused = false
-            PrSocialAccessibilityService.isRunning = true
-            PrSocialAccessibilityService.instance?.forceRestartLoop()
-            startService(Intent(this, FloatingOverlayService::class.java))
-            refreshAccessibilityStatus()
-            if (PrSocialAccessibilityService.instance == null) {
-                appendLog("Service non rattaché (instance=null). Désactive/réactive dans Accessibilité.")
-            }
-            appendLog("Robot démarré (Instagram uniquement).")
+            startBotSession(resetCounter = false)
         }
 
         btnStopBot.setOnClickListener {
-            FloatingOverlayService.overlayActive = false
-            PrSocialAccessibilityService.resetState()
-            stopService(Intent(this, FloatingOverlayService::class.java))
-            refreshAccessibilityStatus()
-            appendLog("Robot arrêté.")
+            stopBotSession(clearLogs = false)
         }
 
         btnResetBot.setOnClickListener {
-            FloatingOverlayService.overlayActive = false
-            PrSocialAccessibilityService.resetState()
-            stopService(Intent(this, FloatingOverlayService::class.java))
-            logBuilder.clear()
-            logBuilder.append("[Journal réinitialisé]")
-            tvLogs.text = logBuilder.toString()
-            refreshAccessibilityStatus()
-            Toast.makeText(this, "Robot réinitialisé", Toast.LENGTH_SHORT).show()
+            stopBotSession(clearLogs = true)
         }
 
         btnEnableAccessibility.setOnClickListener {
@@ -286,7 +319,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshAccessibilityStatus() {
         val enabled = isAccessibilityServiceEnabled()
-        val state = if (PrSocialAccessibilityService.isRunning) "ACTIF" else "INACTIF"
+        val running = PrSocialAccessibilityService.isRunning ||
+            getSharedPreferences(PrSocialAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("bot_running", false)
+        val state = if (running) "ACTIF" else "INACTIF"
         tvServiceStatus.text = if (enabled) {
             "Accessibilité : ACTIVÉE · État robot : $state"
         } else {
@@ -295,12 +331,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun appendLog(line: String) {
+        BotLogStore.add(line)
+        renderLogs()
+    }
+
+    private fun renderLogs() {
         runOnUiThread {
-            if (logBuilder.length > 3500) {
-                logBuilder.delete(0, logBuilder.length - 2000)
-            }
-            logBuilder.append("\n• ").append(line)
-            tvLogs.text = logBuilder.toString()
+            tvLogs.text = BotLogStore.getText()
         }
     }
+}
+
+object BotLogStore {
+    private val builder = StringBuilder("[Journal prêt]")
+
+    @Synchronized
+    fun add(line: String) {
+        if (builder.length > 3500) {
+            builder.delete(0, builder.length - 2000)
+        }
+        builder.append("\n• ").append(line)
+    }
+
+    @Synchronized
+    fun clear(header: String) {
+        builder.clear()
+        builder.append(header)
+    }
+
+    @Synchronized
+    fun getText(): String = builder.toString()
 }
