@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -17,6 +18,14 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+
+fun openBotPrefs(context: Context): SharedPreferences {
+    @Suppress("DEPRECATION")
+    return context.getSharedPreferences(
+        PrSocialAccessibilityService.PREFS_NAME,
+        Context.MODE_PRIVATE or Context.MODE_MULTI_PROCESS
+    )
+}
 
 class MainActivity : AppCompatActivity() {
 
@@ -117,7 +126,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadSavedSettings() {
-        val prefs = getSharedPreferences(PrSocialAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = openBotPrefs(this)
         etDailyLimit.setText(prefs.getInt("daily_limit", 0).toString())
         etMinDelay.setText(prefs.getInt("min_delay_sec", 3).toString())
         etMaxDelay.setText(prefs.getInt("max_delay_sec", 6).toString())
@@ -157,23 +166,21 @@ class MainActivity : AppCompatActivity() {
         etMaxDelay.setText(maxDelay.toString())
         etLongPauseEvery.setText(longPause.toString())
 
-        getSharedPreferences(PrSocialAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
+        openBotPrefs(this).edit()
             .putInt("daily_limit", dailyLimit)
             .putInt("min_delay_sec", minDelay)
             .putInt("max_delay_sec", maxDelay)
             .putInt("long_pause_every", longPause)
-            .apply()
+            .commit()
 
         appendLog("Réglages enregistrés (attente ${minDelay}-${maxDelay}s, pause/${longPause}).")
         Toast.makeText(this, "Réglages enregistrés", Toast.LENGTH_SHORT).show()
     }
 
     private fun setSpeedMode(mode: String) {
-        getSharedPreferences(PrSocialAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
+        openBotPrefs(this).edit()
             .putString("speed_mode", mode)
-            .apply()
+            .commit()
         highlightSpeedButton(mode)
         appendLog("Vitesse réglée sur $mode.")
     }
@@ -187,7 +194,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startBotSession(resetCounter: Boolean = false) {
-        val prefs = getSharedPreferences(PrSocialAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = openBotPrefs(this)
         val nextSession = prefs.getLong("bot_session_id", 1L) + 1L
         val editor = prefs.edit()
             .putBoolean("bot_running", true)
@@ -197,7 +204,7 @@ class MainActivity : AppCompatActivity() {
             editor.putInt("completed_tasks_count", 0)
             PrSocialAccessibilityService.completedTasksCount = 0
         }
-        editor.apply()
+        editor.commit()
 
         PrSocialAccessibilityService.isPaused = false
         PrSocialAccessibilityService.isRunning = true
@@ -218,11 +225,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun stopBotSession(clearLogs: Boolean = false) {
-        val prefs = getSharedPreferences(PrSocialAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = openBotPrefs(this)
         prefs.edit()
             .putBoolean("bot_running", false)
             .putBoolean("bot_paused", false)
-            .apply()
+            .commit()
 
         FloatingOverlayService.overlayActive = false
         PrSocialAccessibilityService.isRunning = false
@@ -230,7 +237,7 @@ class MainActivity : AppCompatActivity() {
         stopService(Intent(this, FloatingOverlayService::class.java))
 
         if (clearLogs) {
-            prefs.edit().putInt("completed_tasks_count", 0).apply()
+            prefs.edit().putInt("completed_tasks_count", 0).commit()
             PrSocialAccessibilityService.completedTasksCount = 0
             BotLogStore.clear("[Journal réinitialisé]")
             renderLogs()
@@ -320,8 +327,7 @@ class MainActivity : AppCompatActivity() {
     private fun refreshAccessibilityStatus() {
         val enabled = isAccessibilityServiceEnabled()
         val running = PrSocialAccessibilityService.isRunning ||
-            getSharedPreferences(PrSocialAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean("bot_running", false)
+            openBotPrefs(this).getBoolean("bot_running", false)
         val state = if (running) "ACTIF" else "INACTIF"
         tvServiceStatus.text = if (enabled) {
             "Accessibilité : ACTIVÉE · État robot : $state"
