@@ -21,6 +21,10 @@
         </activity>
 
         <service
+            android:name=".FloatingOverlayService"
+            android:exported="false" />
+
+        <service
             android:name=".PrSocialAccessibilityService"
             android:exported="false"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
