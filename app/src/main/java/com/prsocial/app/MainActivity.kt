@@ -150,6 +150,14 @@ class MainActivity : AppCompatActivity() {
         appendLog("Vitesse réglée sur $mode.")
     }
 
+    private fun canDrawOverlays(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(this)
+        } else {
+            true
+        }
+    }
+
     private fun setupListeners() {
         btnStartBot.setOnClickListener {
             saveSettings()
@@ -158,8 +166,19 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 return@setOnClickListener
             }
+            if (!canDrawOverlays() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Toast.makeText(this, "Autorise la superposition pour le panneau flottant", Toast.LENGTH_LONG).show()
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+                return@setOnClickListener
+            }
             PrSocialAccessibilityService.isPaused = false
             PrSocialAccessibilityService.isRunning = true
+            startService(Intent(this, FloatingOverlayService::class.java))
             refreshAccessibilityStatus()
             appendLog("Robot démarré (Instagram uniquement).")
         }
@@ -167,6 +186,7 @@ class MainActivity : AppCompatActivity() {
         btnStopBot.setOnClickListener {
             PrSocialAccessibilityService.isRunning = false
             PrSocialAccessibilityService.isPaused = false
+            stopService(Intent(this, FloatingOverlayService::class.java))
             refreshAccessibilityStatus()
             appendLog("Robot arrêté.")
         }
