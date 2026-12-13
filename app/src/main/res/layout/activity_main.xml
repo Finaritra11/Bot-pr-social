@@ -53,22 +53,37 @@
                     android:id="@+id/btnStartBot"
                     android:layout_width="0dp"
                     android:layout_height="48dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:background="#16A34A"
                     android:text="DÉMARRER"
                     android:textColor="#FFFFFF"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <Button
                     android:id="@+id/btnStopBot"
                     android:layout_width="0dp"
                     android:layout_height="48dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="4dp"
+                    android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:background="#DC2626"
                     android:text="ARRÊTER"
                     android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnResetBot"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="4dp"
+                    android:layout_weight="1"
+                    android:background="#D97706"
+                    android:text="RÉINITIALISER"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -333,3 +348,4 @@
 
     </LinearLayout>
 </ScrollView>
+                
