@@ -193,7 +193,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
         val allTexts = collectAllTexts(root)
         val screenText = allTexts.joinToString(" ").lowercase()
 
-        // Synchronisation contrôlée des étapes hors Instagram
         if (!isOnInstagramApp) {
             if (currentStep == StepState.FOLLOW_AND_BACK && backTriggeredForCurrentProfile) {
                 currentStep = StepState.CLICK_VERIFY
@@ -283,7 +282,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     return
                 }
 
-                // On est bien dans l'application Instagram / Insta Lite : agir UNIQUEMENT sur le bouton Suivre
                 if (!followClickedOnCurrentProfile) {
                     val followBtn = findExactFollowButton(root)
                     if (followBtn != null) {
@@ -514,3 +512,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
             .build()
         dispatchGesture(gesture, null, null)
+    }
+
+    private fun updateFloat(text: String, x: Int, y: Int, showCursor: Boolean) {
+        val intent = Intent(FloatingOverlayService.ACTION_UPDATE_FLOAT).apply {
+      
