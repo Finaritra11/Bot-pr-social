@@ -1,56 +1,53 @@
 package com.prsocial.app
 
-import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.os.Message
 import android.provider.Settings
-import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.text.TextUtils
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var etSiteUrl: EditText
-    private lateinit var btnLoadSite: Button
-    private lateinit var etProfileLink: EditText
-    private lateinit var btnStartAuto: Button
-    private lateinit var btnStopAuto: Button
-    private lateinit var tvAutoStatus: TextView
-    private lateinit var webViewSite: WebView
+    private lateinit var btnStartBot: Button
+    private lateinit var btnStopBot: Button
+    private lateinit var tvServiceStatus: TextView
 
-    private lateinit var navHome: TextView
-    private lateinit var navTasks: TextView
-    private lateinit var navMyTasks: TextView
-    private lateinit var navWallet: TextView
+    private lateinit var btnEnableAccessibility: Button
+    private lateinit var btnBatteryBg: Button
+    private lateinit var btnToggleLogs: Button
 
-    private val handler = Handler(Looper.getMainLooper())
-    private var isAutoRunning = false
-    private var popupWebView: WebView? = null
+    private lateinit var btnSpeedPrudent: Button
+    private lateinit var btnSpeedNormal: Button
+    private lateinit var btnSpeedRapide: Button
+    private lateinit var btnSpeedTurbo: Button
+    private lateinit var btnSpeedUltraPro: Button
+    private lateinit var tvSpeedInfo: TextView
 
-    private val autoLoopRunnable = object : Runnable {
-        override fun run() {
-            if (!isAutoRunning) return
-            if (popupWebView == null) {
-                injectInstagramTaskClick()
-            }
-            handler.postDelayed(this, 3500L)
+    private lateinit var etDailyLimit: EditText
+    private lateinit var etMinDelay: EditText
+    private lateinit var etMaxDelay: EditText
+    private lateinit var etLongPauseEvery: EditText
+    private lateinit var btnSaveSettings: Button
+    private lateinit var tvLogs: TextView
+
+    private val logBuilder = StringBuilder("[Journal prêt]")
+    private var receiverRegistered = false
+
+    private val logReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val msg = intent?.getStringExtra(PrSocialAccessibilityService.EXTRA_LOG_MSG) ?: return
+            appendLog(msg)
         }
     }
 
@@ -58,419 +55,186 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        initViews()
-        setupWebView(webViewSite, isPopup = false)
-        setupControls()
-        setupBottomNavigation()
-
-        val initialUrl = etSiteUrl.text.toString().trim().ifEmpty { "https://pr.social" }
-        webViewSite.loadUrl(normalizeUrl(initialUrl))
+        bindViews()
+        loadSavedSettings()
+        setupListeners()
+        refreshAccessibilityStatus()
     }
 
-    private fun initViews() {
-        etSiteUrl = findViewById(R.id.etSiteUrl)
-        btnLoadSite = findViewById(R.id.btnLoadSite)
-        etProfileLink = findViewById(R.id.etProfileLink)
-        btnStartAuto = findViewById(R.id.btnStartAuto)
-        btnStopAuto = findViewById(R.id.btnStopAuto)
-        tvAutoStatus = findViewById(R.id.tvAutoStatus)
-        webViewSite = findViewById(R.id.webViewSite)
-
-        navHome = findViewById(R.id.navHome)
-        navTasks = findViewById(R.id.navTasks)
-        navMyTasks = findViewById(R.id.navMyTasks)
-        navWallet = findViewById(R.id.navWallet)
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun setupWebView(targetWebView: WebView, isPopup: Boolean) {
-        val settings: WebSettings = targetWebView.settings
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        settings.databaseEnabled = true
-        settings.javaScriptCanOpenWindowsAutomatically = true
-        settings.setSupportMultipleWindows(true)
-        settings.loadWithOverviewMode = true
-        settings.useWideViewPort = true
-        settings.builtInZoomControls = true
-        settings.displayZoomControls = false
-        settings.mediaPlaybackRequiresUserGesture = false
-        settings.userAgentString =
-            "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
-
-        val cookieManager = CookieManager.getInstance()
-        cookieManager.setAcceptCookie(true)
-        cookieManager.setAcceptThirdPartyCookies(targetWebView, true)
-
-        targetWebView.webChromeClient = object : WebChromeClient() {
-            override fun onCreateWindow(
-                view: WebView?,
-                isDialog: Boolean,
-                isUserGesture: Boolean,
-                resultMsg: Message?
-            ): Boolean {
-                val newWeb = WebView(this@MainActivity)
-                setupWebView(newWeb, isPopup = true)
-                popupWebView = newWeb
-
-                val root = findViewById<ViewGroup>(android.R.id.content)
-                root.addView(
-                    newWeb,
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                )
-
-                val transport = resultMsg?.obj as? WebView.WebViewTransport
-                transport?.webView = newWeb
-                resultMsg?.sendToTarget()
-                updateStatus("Insta ouvert · Clic auto...")
-                return true
-            }
-
-            override fun onCloseWindow(window: WebView?) {
-                closePopupWebView()
-            }
-        }
-
-        targetWebView.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): Boolean {
-                val url = request?.url?.toString() ?: return false
-                if (url.startsWith("http://") || url.startsWith("https://")) {
-                    return false
-                }
-                return true
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                if (!isAutoRunning) return
-
-                if (isPopup) {
-                    handler.postDelayed({
-                        injectInstagramActionClick(targetWebView)
-                        handler.postDelayed({
-                            closePopupWebView()
-                            updateStatus("Insta ok · Suite...")
-                        }, 3000L)
-                    }, 2000L)
-                }
-            }
+    override fun onResume() {
+        super.onResume()
+        refreshAccessibilityStatus()
+        if (!receiverRegistered) {
+            val filter = IntentFilter(PrSocialAccessibilityService.ACTION_LOG)
+            ContextCompat.registerReceiver(
+                this,
+                logReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            receiverRegistered = true
         }
     }
 
-    private fun closePopupWebView() {
-        popupWebView?.let { popup ->
-            try {
-                val root = findViewById<ViewGroup>(android.R.id.content)
-                root.removeView(popup)
-                popup.destroy()
-            } catch (_: Exception) {
-            }
+    override fun onPause() {
+        super.onPause()
+        if (receiverRegistered) {
+            unregisterReceiver(logReceiver)
+            receiverRegistered = false
         }
-        popupWebView = null
     }
 
-    private fun setupControls() {
-        btnLoadSite.setOnClickListener {
-            val rawUrl = etSiteUrl.text.toString().trim().ifEmpty { "https://pr.social" }
-            val finalUrl = normalizeUrl(rawUrl)
-            etSiteUrl.setText(finalUrl)
-            updateStatus("Chargement $finalUrl...")
-            webViewSite.loadUrl(finalUrl)
-        }
+    private fun bindViews() {
+        btnStartBot = findViewById(R.id.btnStartBot)
+        btnStopBot = findViewById(R.id.btnStopBot)
+        tvServiceStatus = findViewById(R.id.tvServiceStatus)
 
-        btnStartAuto.setOnClickListener {
-            if (!canDrawOverlays()) {
-                requestOverlayPermission()
+        btnEnableAccessibility = findViewById(R.id.btnEnableAccessibility)
+        btnBatteryBg = findViewById(R.id.btnBatteryBg)
+        btnToggleLogs = findViewById(R.id.btnToggleLogs)
+
+        btnSpeedPrudent = findViewById(R.id.btnSpeedPrudent)
+        btnSpeedNormal = findViewById(R.id.btnSpeedNormal)
+        btnSpeedRapide = findViewById(R.id.btnSpeedRapide)
+        btnSpeedTurbo = findViewById(R.id.btnSpeedTurbo)
+        btnSpeedUltraPro = findViewById(R.id.btnSpeedUltraPro)
+        tvSpeedInfo = findViewById(R.id.tvSpeedInfo)
+
+        etDailyLimit = findViewById(R.id.etDailyLimit)
+        etMinDelay = findViewById(R.id.etMinDelay)
+        etMaxDelay = findViewById(R.id.etMaxDelay)
+        etLongPauseEvery = findViewById(R.id.etLongPauseEvery)
+        btnSaveSettings = findViewById(R.id.btnSaveSettings)
+        tvLogs = findViewById(R.id.tvLogs)
+    }
+
+    private fun loadSavedSettings() {
+        val prefs = getSharedPreferences(PrSocialAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
+        etDailyLimit.setText(prefs.getInt("daily_limit", 0).toString())
+        etMinDelay.setText(prefs.getInt("min_delay_sec", 3).toString())
+        etMaxDelay.setText(prefs.getInt("max_delay_sec", 6).toString())
+        etLongPauseEvery.setText(prefs.getInt("long_pause_every", 40).toString())
+        val speed = prefs.getString("speed_mode", "Normal") ?: "Normal"
+        tvSpeedInfo.text = "Vitesse active : $speed"
+    }
+
+    private fun saveSettings() {
+        val dailyLimit = etDailyLimit.text.toString().trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val minDelay = etMinDelay.text.toString().trim().toIntOrNull()?.coerceAtLeast(1) ?: 3
+        val maxDelay = etMaxDelay.text.toString().trim().toIntOrNull()?.coerceAtLeast(minDelay) ?: 6
+        val longPause = etLongPauseEvery.text.toString().trim().toIntOrNull()?.coerceAtLeast(0) ?: 40
+
+        etDailyLimit.setText(dailyLimit.toString())
+        etMinDelay.setText(minDelay.toString())
+        etMaxDelay.setText(maxDelay.toString())
+        etLongPauseEvery.setText(longPause.toString())
+
+        getSharedPreferences(PrSocialAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt("daily_limit", dailyLimit)
+            .putInt("min_delay_sec", minDelay)
+            .putInt("max_delay_sec", maxDelay)
+            .putInt("long_pause_every", longPause)
+            .apply()
+
+        appendLog("Réglages enregistrés (attente ${minDelay}-${maxDelay}s, pause/${longPause}).")
+        Toast.makeText(this, "Réglages enregistrés", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun setSpeedMode(mode: String) {
+        getSharedPreferences(PrSocialAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("speed_mode", mode)
+            .apply()
+        tvSpeedInfo.text = "Vitesse active : $mode"
+        appendLog("Vitesse réglée sur $mode.")
+    }
+
+    private fun setupListeners() {
+        btnStartBot.setOnClickListener {
+            saveSettings()
+            if (!isAccessibilityServiceEnabled()) {
+                Toast.makeText(this, "Active d'abord l'accessibilité", Toast.LENGTH_SHORT).show()
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 return@setOnClickListener
             }
-            startAutomation()
+            PrSocialAccessibilityService.isPaused = false
+            PrSocialAccessibilityService.isRunning = true
+            refreshAccessibilityStatus()
+            appendLog("Robot démarré (Instagram uniquement).")
         }
 
-        btnStopAuto.setOnClickListener {
-            stopAutomation()
+        btnStopBot.setOnClickListener {
+            PrSocialAccessibilityService.isRunning = false
+            PrSocialAccessibilityService.isPaused = false
+            refreshAccessibilityStatus()
+            appendLog("Robot arrêté.")
         }
-    }
 
-    private fun setupBottomNavigation() {
-        val navItems = listOf(navHome, navTasks, navMyTasks, navWallet)
+        btnEnableAccessibility.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
 
-        fun highlightNav(selected: TextView) {
-            for (item in navItems) {
-                if (item == selected) {
-                    item.setTextColor(Color.parseColor("#FFFFFF"))
-                    item.setTypeface(null, Typeface.BOLD)
-                } else {
-                    item.setTextColor(Color.parseColor("#9CA3AF"))
-                    item.setTypeface(null, Typeface.NORMAL)
+        btnBatteryBg.setOnClickListener {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                 }
             }
         }
 
-        navHome.setOnClickListener {
-            highlightNav(navHome)
-            webViewSite.loadUrl(normalizeUrl(etSiteUrl.text.toString().ifEmpty { "https://pr.social" }))
+        btnToggleLogs.setOnClickListener {
+            tvLogs.visibility = if (tvLogs.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
 
-        navTasks.setOnClickListener {
-            highlightNav(navTasks)
-            clickElementByKeywords(webViewSite, listOf("instagram", "tasks", "tâches", "earn"))
-        }
+        btnSpeedPrudent.setOnClickListener { setSpeedMode("Prudent") }
+        btnSpeedNormal.setOnClickListener { setSpeedMode("Normal") }
+        btnSpeedRapide.setOnClickListener { setSpeedMode("Rapide") }
+        btnSpeedTurbo.setOnClickListener { setSpeedMode("Turbo") }
+        btnSpeedUltraPro.setOnClickListener { setSpeedMode("Ultra Pro") }
 
-        navMyTasks.setOnClickListener {
-            highlightNav(navMyTasks)
-            clickElementByKeywords(webViewSite, listOf("my tasks", "mes tâches"))
-        }
-
-        navWallet.setOnClickListener {
-            highlightNav(navWallet)
-            clickElementByKeywords(webViewSite, listOf("wallet", "portefeuille", "balance"))
-        }
+        btnSaveSettings.setOnClickListener { saveSettings() }
     }
 
-    private fun startAutomation() {
-        isAutoRunning = true
-        updateStatus("AUTO ON · Clic tâches Instagram...")
-        startOverlayServiceSafely()
-        handler.removeCallbacks(autoLoopRunnable)
-        handler.post(autoLoopRunnable)
-    }
+    private fun isAccessibilityServiceEnabled(): Boolean {
+        val expectedService = "$packageName/${PrSocialAccessibilityService::class.java.canonicalName}"
+        val enabledServices = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
 
-    private fun stopAutomation() {
-        isAutoRunning = false
-        handler.removeCallbacks(autoLoopRunnable)
-        closePopupWebView()
-        updateStatus("AUTO OFF")
-        stopOverlayServiceSafely()
-    }
-
-    private fun injectInstagramTaskClick() {
-        val js = """
-            (function() {
-                function simulateMouseClick(el) {
-                    const rect = el.getBoundingClientRect();
-                    const x = rect.left + rect.width / 2;
-                    const y = rect.top + rect.height / 2;
-                    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(type => {
-                        el.dispatchEvent(new MouseEvent(type, {
-                            view: window,
-                            bubbles: true,
-                            cancelable: true,
-                            clientX: x,
-                            clientY: y
-                        }));
-                    });
-                }
-
-                const blockedPlatforms = ['tiktok', 'youtube', 'telegram', 'twitter', 'x.com', 'facebook', 'vk', 'twitch', 'discord', 'spotify'];
-                const actionWords = ['follow', 'like', 'suivre', 'aimer', 'start', 'open', 'execute', 'do task', 'démarrer', 'ouvrir', 'exécuter'];
-                const skipWords = ['skip', 'ignore', 'cancel', 'hide', 'passer', 'ignorer', 'annuler'];
-
-                const cards = Array.from(document.querySelectorAll('.task-item, .task-card, .card, tr, li, div'));
-                for (const card of cards) {
-                    const cardText = (card.innerText || '').toLowerCase();
-                    if (!cardText.includes('instagram')) continue;
-                    if (blockedPlatforms.some(p => cardText.includes(p))) continue;
-
-                    const buttons = Array.from(card.querySelectorAll('button, a, span[role="button"], div[role="button"]'));
-                    for (const btn of buttons) {
-                        const style = window.getComputedStyle(btn);
-                        if (style.display === 'none' || style.visibility === 'hidden' || btn.disabled) continue;
-                        const txt = (btn.innerText || btn.textContent || '').trim().toLowerCase();
-                        if (!txt || skipWords.some(s => txt.includes(s))) continue;
-                        if (actionWords.some(w => txt === w || txt.includes(w))) {
-                            btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                            simulateMouseClick(btn);
-                            return 'CLICKED:' + txt;
-                        }
-                    }
-                }
-
-                const fallbackBtns = Array.from(document.querySelectorAll('button, a.btn, a[role="button"]'));
-                for (const btn of fallbackBtns) {
-                    const style = window.getComputedStyle(btn);
-                    if (style.display === 'none' || style.visibility === 'hidden' || btn.disabled) continue;
-                    const txt = (btn.innerText || btn.textContent || '').trim().toLowerCase();
-                    const context = ((btn.parentElement && btn.parentElement.innerText) || '').toLowerCase();
-                    if (blockedPlatforms.some(p => context.includes(p) || txt.includes(p))) continue;
-                    if (!txt || skipWords.some(s => txt.includes(s))) continue;
-                    if (actionWords.some(w => txt === w || txt.includes(w))) {
-                        btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                        simulateMouseClick(btn);
-                        return 'CLICKED:' + txt;
-                    }
-                }
-
-                return 'SCANNING';
-            })();
-        """.trimIndent()
-
-        webViewSite.evaluateJavascript(js) { result ->
-            val clean = result?.replace("\"", "").orEmpty()
-            if (clean.startsWith("CLICKED:")) {
-                updateStatus("Clic IG : ${clean.removePrefix("CLICKED:")}")
-            } else {
-                updateStatus("AUTO ON · Recherche tâche IG...")
+        val splitter = TextUtils.SimpleStringSplitter(':')
+        splitter.setString(enabledServices)
+        while (splitter.hasNext()) {
+            if (splitter.next().equals(expectedService, ignoreCase = true)) {
+                return true
             }
         }
+        return false
     }
 
-    private fun injectInstagramActionClick(targetWebView: WebView) {
-        val js = """
-            (function() {
-                function simulateMouseClick(el) {
-                    const rect = el.getBoundingClientRect();
-                    const x = rect.left + rect.width / 2;
-                    const y = rect.top + rect.height / 2;
-                    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(type => {
-                        el.dispatchEvent(new MouseEvent(type, {
-                            view: window,
-                            bubbles: true,
-                            cancelable: true,
-                            clientX: x,
-                            clientY: y
-                        }));
-                    });
-                }
-
-                const followWords = ['follow', 'suivre'];
-                const alreadyWords = ['following', 'abonné', 'déjà abonné', 'requested', 'demandé'];
-
-                const buttons = Array.from(document.querySelectorAll('button, div[role="button"], span[role="button"]'));
-                for (const btn of buttons) {
-                    const txt = (btn.innerText || btn.getAttribute('aria-label') || '').trim().toLowerCase();
-                    if (!txt) continue;
-                    if (alreadyWords.some(a => txt === a || txt.includes(a))) continue;
-                    if (followWords.some(f => txt === f || txt === f + ' back')) {
-                        simulateMouseClick(btn);
-                        return 'ACTION:' + txt;
-                    }
-                }
-
-                const likeSvg = document.querySelector('svg[aria-label="Like"], svg[aria-label="J’aime"], svg[aria-label="J\'aime"]');
-                if (likeSvg) {
-                    const target = likeSvg.closest('button, div[role="button"]') || likeSvg.parentElement;
-                    if (target) {
-                        simulateMouseClick(target);
-                        return 'ACTION:like';
-                    }
-                }
-
-                return 'NONE';
-            })();
-        """.trimIndent()
-
-        targetWebView.evaluateJavascript(js) { result ->
-            val clean = result?.replace("\"", "").orEmpty()
-            if (clean.startsWith("ACTION:")) {
-                updateStatus("Action IG : ${clean.removePrefix("ACTION:")}")
-            }
+    private fun refreshAccessibilityStatus() {
+        val enabled = isAccessibilityServiceEnabled()
+        val state = if (PrSocialAccessibilityService.isRunning) "ACTIF" else "INACTIF"
+        tvServiceStatus.text = if (enabled) {
+            "Accessibilité : ACTIVÉE · État robot : $state"
+        } else {
+            "Accessibilité : DÉSACTIVÉE (clique sur ACTIVER L'ACCESSIBILITÉ)"
         }
     }
 
-    private fun clickElementByKeywords(targetWebView: WebView, keywords: List<String>) {
-        val listJs = keywords.joinToString(",") { "\"${it.replace("\"", "\\\"")}\"" }
-        val js = """
-            (function() {
-                const words = [$listJs];
-                const els = Array.from(document.querySelectorAll('a, button, span, div'));
-                for (const el of els) {
-                    const t = (el.innerText || el.textContent || '').trim().toLowerCase();
-                    if (t && words.some(w => t === w || t.includes(w))) {
-                        el.click();
-                        return true;
-                    }
-                }
-                return false;
-            })();
-        """.trimIndent()
-        targetWebView.evaluateJavascript(js, null)
-    }
-
-    private fun updateStatus(msg: String) {
+    private fun appendLog(line: String) {
         runOnUiThread {
-            tvAutoStatus.text = msg
-        }
-    }
-
-    private fun normalizeUrl(raw: String): String {
-        val trimmed = raw.trim()
-        return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            trimmed
-        } else {
-            "https://$trimmed"
-        }
-    }
-
-    private fun canDrawOverlays(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Settings.canDrawOverlays(this)
-        } else {
-            true
-        }
-    }
-
-    private fun requestOverlayPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Toast.makeText(
-                this,
-                "Autorise la superposition d'écran pour le contrôle flottant",
-                Toast.LENGTH_LONG
-            ).show()
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            startActivity(intent)
-        }
-    }
-
-    private fun startOverlayServiceSafely() {
-        try {
-            val intent = Intent(this, FloatingOverlayService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(intent)
-            } else {
-                startService(intent)
+            if (logBuilder.length > 3500) {
+                logBuilder.delete(0, logBuilder.length - 2000)
             }
-        } catch (_: Exception) {
-            try {
-                startService(Intent(this, FloatingOverlayService::class.java))
-            } catch (_: Exception) {
-            }
+            logBuilder.append("\n• ").append(line)
+            tvLogs.text = logBuilder.toString()
         }
-    }
-
-    private fun stopOverlayServiceSafely() {
-        try {
-            stopService(Intent(this, FloatingOverlayService::class.java))
-        } catch (_: Exception) {
-        }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (popupWebView != null) {
-            closePopupWebView()
-            return
-        }
-        if (::webViewSite.isInitialized && webViewSite.canGoBack()) {
-            webViewSite.goBack()
-        } else {
-            @Suppress("DEPRECATION")
-            super.onBackPressed()
-        }
-    }
-
-    override fun onDestroy() {
-        isAutoRunning = false
-        handler.removeCallbacks(autoLoopRunnable)
-        closePopupWebView()
-        super.onDestroy()
     }
 }
