@@ -111,7 +111,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             if (isRunning && !isPaused) {
                 executeStrictStep(null)
             }
-            handler.postDelayed(this, 1200L)
+            handler.postDelayed(this, 1000L)
         }
     }
 
@@ -141,7 +141,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     private fun internalReset() {
-        handler.removeCallbacksAndMessages(null)
+        handler.removeCallbacks(loopRunnable)
         currentStep = StepState.SELECT_TASK
         lastActionTime = 0L
         lastWaitingLogTime = 0L
@@ -151,8 +151,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
         followClickedAt = 0L
         backTriggeredForCurrentProfile = false
         updateFloat("Recherche tâche IG...", -1, -1, false)
-        publishLog("État du robot réinitialisé · recherche d'une tâche Instagram...")
-        handler.postDelayed(loopRunnable, 1200L)
+        publishLog("Étape 1/6 : recherche d'une tâche Instagram...")
+        handler.postDelayed(loopRunnable, 1000L)
     }
 
     override fun onServiceConnected() {
@@ -163,7 +163,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         lastWaitingLogTime = 0L
         publishLog("Service prêt · Boucle Instagram activée.")
         handler.removeCallbacks(loopRunnable)
-        handler.postDelayed(loopRunnable, 1200L)
+        handler.postDelayed(loopRunnable, 1000L)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -242,7 +242,15 @@ class PrSocialAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (lastActionTime > 0L && (now - lastActionTime) < delayMs) return
 
-        val root = rootInActiveWindow ?: return
+        val root = rootInActiveWindow
+        if (root == null) {
+            if (currentStep == StepState.SELECT_TASK) {
+                updateFloat("Recherche tâche IG...", -1, -1, false)
+                logWaiting(now, "Étape 1/6 : en attente d'une tâche Instagram...")
+            }
+            return
+        }
+
         val pkg = (event?.packageName?.toString() ?: root.packageName?.toString() ?: "").lowercase()
         val isOnInstagramApp = pkg.contains("instagram")
         val allTexts = collectAllTexts(root)
