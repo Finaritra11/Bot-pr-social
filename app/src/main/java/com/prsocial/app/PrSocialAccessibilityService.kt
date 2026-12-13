@@ -1,8 +1,11 @@
 package com.prsocial.app
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
+import android.graphics.Path
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
@@ -57,17 +60,20 @@ class PrSocialAccessibilityService : AccessibilityService() {
         if (dailyLimit > 0 && completedTasksCount >= dailyLimit) {
             isRunning = false
             publishLog("Limite journalière atteinte ($dailyLimit).")
+            updateFloat("Limite atteinte", -1, -1, false)
             return
         }
 
         if (longPauseEvery > 0 && completedTasksCount > 0 && completedTasksCount % longPauseEvery == 0) {
             completedTasksCount++
             isPaused = true
-            publishLog("Pause longue de protection (45s) après $longPauseEvery tâches...")
+            publishLog("Pause longue (45s) après $longPauseEvery tâches...")
+            updateFloat("Pause longue 45s", -1, -1, false)
             handler.postDelayed({
                 if (isRunning) {
                     isPaused = false
                     publishLog("Reprise après pause longue.")
+                    updateFloat("IG Bot · Actif", -1, -1, false)
                 }
             }, 45_000L)
             return
@@ -103,13 +109,14 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     val label = getNodeText(actionNode)
                     if (!isForbidden(label) && !isAlreadyFollowedText(label)) {
                         lastActionTime = now
-                        performClick(actionNode)
+                        performNodeOrGestureClick(actionNode, "IG : $label")
                         instagramActionDone = true
-                        publishLog("Instagram : clic sur '$label'.")
+                        publishLog("Instagram : action '$label' effectuée.")
                         handler.postDelayed({
                             if (isRunning && !isPaused) {
                                 performGlobalAction(GLOBAL_ACTION_BACK)
                                 publishLog("Retour vers PR.SOCIAL...")
+                                updateFloat("Retour PR.SOCIAL", -1, -1, false)
                             }
                         }, 1500L)
                     }
@@ -124,7 +131,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         val continueNode = findClickableNodeByKeywords(root, listOf("continuer", "continue"))
         if (continueNode != null && !isForbidden(getNodeText(continueNode))) {
             lastActionTime = now
-            performClick(continueNode)
+            performNodeOrGestureClick(continueNode, "Continuer")
             publishLog("PR.SOCIAL : clic sur 'Continuer'.")
             return
         }
@@ -138,7 +145,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             if (fp != lastClickedFingerprint) {
                 lastActionTime = now
                 lastClickedFingerprint = fp
-                performClick(verifyNode)
+                performNodeOrGestureClick(verifyNode, "Vérification (${completedTasksCount + 1})")
                 completedTasksCount++
                 publishLog("PR.SOCIAL : vérification cliquée ($completedTasksCount).")
             }
@@ -160,11 +167,54 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     lastClickedFingerprint = fp
                     waitingOnInstagram = true
                     instagramActionDone = false
-                    performClick(startNode)
+                    performNodeOrGestureClick(startNode, "Commencer IG")
                     publishLog("PR.SOCIAL : clic sur 'Commencer' (Instagram).")
                 }
             }
         }
+    }
+
+    private fun performNodeOrGestureClick(node: AccessibilityNodeInfo, stepLabel: String) {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        updateFloat(stepLabel, cx, cy, true)
+
+        var current: AccessibilityNodeInfo? = node
+        while (current != null) {
+            if (current.isClickable) {
+                current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                if (cx > 0 && cy > 0) {
+                    tapAt(cx.toFloat(), cy.toFloat())
+                }
+                return
+            }
+            current = current.parent
+        }
+        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (cx > 0 && cy > 0) {
+            tapAt(cx.toFloat(), cy.toFloat())
+        }
+    }
+
+    private fun tapAt(x: Float, y: Float) {
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
+            .build()
+        dispatchGesture(gesture, null, null)
+    }
+
+    private fun updateFloat(text: String, x: Int, y: Int, showCursor: Boolean) {
+        val intent = Intent(FloatingOverlayService.ACTION_UPDATE_FLOAT).apply {
+            setPackage(packageName)
+            putExtra(FloatingOverlayService.EXTRA_FLOAT_TEXT, text)
+            putExtra(FloatingOverlayService.EXTRA_CURSOR_X, x)
+            putExtra(FloatingOverlayService.EXTRA_CURSOR_Y, y)
+            putExtra(FloatingOverlayService.EXTRA_SHOW_CURSOR, showCursor)
+        }
+        sendBroadcast(intent)
     }
 
     private fun isForbidden(text: String): Boolean {
@@ -184,18 +234,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     private fun getNodeText(node: AccessibilityNodeInfo): String {
         return (node.text?.toString() ?: node.contentDescription?.toString() ?: "").trim()
-    }
-
-    private fun performClick(node: AccessibilityNodeInfo) {
-        var current: AccessibilityNodeInfo? = node
-        while (current != null) {
-            if (current.isClickable) {
-                current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                return
-            }
-            current = current.parent
-        }
-        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     private fun findClickableNodeByKeywords(
