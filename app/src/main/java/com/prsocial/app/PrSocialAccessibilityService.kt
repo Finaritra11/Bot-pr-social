@@ -130,6 +130,18 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun forceRestartLoop() {
+        handler.post {
+            isRunning = true
+            isPaused = false
+            resetInternalState()
+            updateFloat("Recherche tâche IG...", -1, -1, false)
+            publishLog("Étape 1/6 : recherche d'une tâche Instagram...")
+            handler.removeCallbacks(loopRunnable)
+            handler.post(loopRunnable)
+        }
+    }
+
     private fun resetInternalState() {
         currentStep = StepState.SELECT_TASK
         lastActionTime = 0L
@@ -143,17 +155,18 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     private fun onRunningChanged(running: Boolean) {
-        handler.removeCallbacksAndMessages(null)
         handler.post {
             if (running) {
                 isPaused = false
                 resetInternalState()
                 updateFloat("Recherche tâche IG...", -1, -1, false)
                 publishLog("Étape 1/6 : recherche d'une tâche Instagram...")
+                handler.removeCallbacks(loopRunnable)
                 handler.post(loopRunnable)
             } else {
                 isPaused = false
                 resetInternalState()
+                handler.removeCallbacks(loopRunnable)
                 updateFloat("IG Bot · Arrêté", -1, -1, false)
                 publishLog("Robot arrêté.")
             }
