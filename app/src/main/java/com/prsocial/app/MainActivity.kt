@@ -217,8 +217,7 @@ class MainActivity : AppCompatActivity() {
 
         btnStopBot.setOnClickListener {
             FloatingOverlayService.overlayActive = false
-            PrSocialAccessibilityService.isRunning = false
-            PrSocialAccessibilityService.isPaused = false
+            PrSocialAccessibilityService.resetState()
             stopService(Intent(this, FloatingOverlayService::class.java))
             refreshAccessibilityStatus()
             appendLog("Robot arrêté.")
