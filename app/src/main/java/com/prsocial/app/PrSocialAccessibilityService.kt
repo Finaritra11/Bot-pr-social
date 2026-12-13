@@ -251,15 +251,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
         if (currentTargetWaitMs <= 0L) {
             currentTargetWaitMs = computeSyncedDelayMs(prefs)
         }
-        val elapsedMs = now - lastActionTime
-        val remainingMs = currentTargetWaitMs - elapsedMs
-
+        val remainingMs = currentTargetWaitMs - (now - lastActionTime)
         if (remainingMs > 0L) {
-            val remainingSec = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
-            if (remainingSec != lastCountdownDisplaySec) {
-                lastCountdownDisplaySec = remainingSec
-                updateFloat("Attente ${remainingSec}s · $speedMode", -1, -1, false)
-            }
             return
         }
 
@@ -306,19 +299,22 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 if (isOnInstagramApp) return
                 val startNode = findNodeByKeywords(root, listOf("commencer", "start"))
                 if (startNode != null && !isForbidden(getNodeText(startNode))) {
+                    val rawLabel = getNodeText(startNode).lowercase()
+                    val isCountingDown = rawLabel.contains("dans ") || Regex("""\bdans\s*\d+\s*s?\b""").containsMatchIn(rawLabel)
+                    if (isCountingDown) {
+                        return
+                    }
                     val key = "2_start"
                     if (canClick(key, now, speedMode)) {
                         commitActionTiming(now, prefs)
                         markClick(key, now)
-                        clickNode(startNode, "2/6 Commencer · $speedMode")
-                        publishLog("Étape 2/6 : clic 'Commencer' ($speedMode).")
+                        clickNode(startNode, "2/6 Commencer")
+                        publishLog("Étape 2/6 : clic sur 'Commencer'.")
                         currentStep = StepState.CLICK_IG_LINK
                     }
-                } else {
-                    logWaiting(now, "Étape 2/6 : attente du bouton 'Commencer'...")
                 }
             }
-
+            
             StepState.CLICK_IG_LINK -> {
                 if (isOnInstagramApp) {
                     currentStep = StepState.FOLLOW_AND_BACK
@@ -345,7 +341,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     currentStep = StepState.FOLLOW_AND_BACK
                 }
             }
-            
+
             StepState.FOLLOW_AND_BACK -> {
                 if (!isOnInstagramApp) {
                     if (hasNode(root, listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier"))) {
