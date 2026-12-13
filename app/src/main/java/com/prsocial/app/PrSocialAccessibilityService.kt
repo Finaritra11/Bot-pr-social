@@ -2,7 +2,6 @@ package com.prsocial.app
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.content.Context
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
@@ -117,7 +116,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     private fun syncSessionState() {
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = openBotPrefs(this)
         val prefRunning = prefs.getBoolean("bot_running", false)
         val prefPaused = prefs.getBoolean("bot_paused", false)
         val sessionId = prefs.getLong("bot_session_id", 0L)
@@ -224,7 +223,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     private fun executeStrictStep(event: AccessibilityEvent?) {
         if (!isRunning || isPaused) return
 
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = openBotPrefs(this)
         val dailyLimit = prefs.getInt("daily_limit", 0)
         val minDelaySec = prefs.getInt("min_delay_sec", 3).coerceAtLeast(1)
         val maxDelaySec = prefs.getInt("max_delay_sec", 6).coerceAtLeast(minDelaySec)
@@ -233,7 +232,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
         if (dailyLimit > 0 && completedTasksCount >= dailyLimit) {
             isRunning = false
-            prefs.edit().putBoolean("bot_running", false).apply()
+            prefs.edit().putBoolean("bot_running", false).commit()
             publishLog("Limite journalière atteinte ($dailyLimit).")
             updateFloat("Limite atteinte", -1, -1, false)
             return
@@ -242,13 +241,13 @@ class PrSocialAccessibilityService : AccessibilityService() {
         if (longPauseEvery > 0 && completedTasksCount > 0 && completedTasksCount % longPauseEvery == 0) {
             completedTasksCount++
             isPaused = true
-            prefs.edit().putBoolean("bot_paused", true).apply()
+            prefs.edit().putBoolean("bot_paused", true).commit()
             publishLog("Pause longue (45s) après $longPauseEvery tâches...")
             updateFloat("Pause longue 45s", -1, -1, false)
             handler.postDelayed({
                 if (isRunning) {
                     isPaused = false
-                    prefs.edit().putBoolean("bot_paused", false).apply()
+                    openBotPrefs(this).edit().putBoolean("bot_paused", false).commit()
                     lastActionTime = 0L
                     lastWaitingLogTime = 0L
                     publishLog("Reprise de la boucle.")
@@ -432,7 +431,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         lastActionTime = now
                         markClick(key, now)
                         completedTasksCount++
-                        prefs.edit().putInt("completed_tasks_count", completedTasksCount).apply()
+                        openBotPrefs(this).edit().putInt("completed_tasks_count", completedTasksCount).commit()
                         clickNode(verifyNode, "5/6 Vérifier (#$completedTasksCount)")
                         publishLog("Étape 5/6 : clic sur 'Vérifier mon abonnement' (#$completedTasksCount).")
                         currentStep = StepState.CLICK_NEXT_TASK
