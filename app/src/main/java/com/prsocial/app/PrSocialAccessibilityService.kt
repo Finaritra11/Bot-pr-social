@@ -111,7 +111,18 @@ class PrSocialAccessibilityService : AccessibilityService() {
             if (isRunning && !isPaused) {
                 executeStrictStep(null)
             }
-            handler.postDelayed(this, 1000L)
+            if (isRunning) {
+                handler.postDelayed(this, 1000L)
+            }
+        }
+    }
+
+    private fun scheduleLoop(immediate: Boolean) {
+        handler.removeCallbacks(loopRunnable)
+        if (immediate) {
+            handler.post(loopRunnable)
+        } else {
+            handler.postDelayed(loopRunnable, 1000L)
         }
     }
 
@@ -127,11 +138,11 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 followClickedOnCurrentProfile = false
                 followClickedAt = 0L
                 backTriggeredForCurrentProfile = false
-                handler.removeCallbacks(loopRunnable)
-                handler.post(loopRunnable)
                 updateFloat("Recherche tâche IG...", -1, -1, false)
                 publishLog("Étape 1/6 : recherche d'une tâche Instagram...")
+                scheduleLoop(immediate = true)
             } else {
+                handler.removeCallbacks(loopRunnable)
                 followClickedOnCurrentProfile = false
                 followClickedAt = 0L
                 backTriggeredForCurrentProfile = false
@@ -152,7 +163,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         backTriggeredForCurrentProfile = false
         updateFloat("Recherche tâche IG...", -1, -1, false)
         publishLog("Étape 1/6 : recherche d'une tâche Instagram...")
-        handler.postDelayed(loopRunnable, 1000L)
+        scheduleLoop(immediate = false)
     }
 
     override fun onServiceConnected() {
@@ -162,13 +173,42 @@ class PrSocialAccessibilityService : AccessibilityService() {
         lastActionTime = 0L
         lastWaitingLogTime = 0L
         publishLog("Service prêt · Boucle Instagram activée.")
-        handler.removeCallbacks(loopRunnable)
-        handler.postDelayed(loopRunnable, 1000L)
+        scheduleLoop(immediate = false)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!isRunning || isPaused || event == null) return
         executeStrictStep(event)
+    }
+
+    private fun findBestRootWindow(): AccessibilityNodeInfo? {
+        val active = rootInActiveWindow
+        if (active != null && active.childCount > 0) {
+            return active
+        }
+        val windowList = try {
+            windows
+        } catch (_: Exception) {
+            null
+        }
+        if (windowList != null) {
+            for (win in windowList) {
+                val root = win.root
+                if (root != null && root.childCount > 0) {
+                    val pkg = (root.packageName?.toString() ?: "").lowercase()
+                    if (pkg != packageName.lowercase()) {
+                        return root
+                    }
+                }
+            }
+            for (win in windowList) {
+                val root = win.root
+                if (root != null && root.childCount > 0) {
+                    return root
+                }
+            }
+        }
+        return active
     }
 
     private fun bringChromeToFrontImmediately(): Boolean {
@@ -221,6 +261,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     lastWaitingLogTime = 0L
                     publishLog("Reprise de la boucle.")
                     updateFloat("Recherche tâche IG...", -1, -1, false)
+                    scheduleLoop(immediate = true)
                 }
             }, 45_000L)
             return
@@ -242,7 +283,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (lastActionTime > 0L && (now - lastActionTime) < delayMs) return
 
-        val root = rootInActiveWindow
+        val root = findBestRootWindow()
         if (root == null) {
             if (currentStep == StepState.SELECT_TASK) {
                 updateFloat("Recherche tâche IG...", -1, -1, false)
