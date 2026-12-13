@@ -27,6 +27,9 @@ class FloatingOverlayService : Service() {
         const val EXTRA_CURSOR_X = "extra_cursor_x"
         const val EXTRA_CURSOR_Y = "extra_cursor_y"
         const val EXTRA_SHOW_CURSOR = "extra_show_cursor"
+
+        @Volatile
+        var overlayActive: Boolean = false
     }
 
     private lateinit var windowManager: WindowManager
@@ -55,6 +58,7 @@ class FloatingOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        overlayActive = true
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         createPanelView()
         createCursorView()
@@ -62,6 +66,9 @@ class FloatingOverlayService : Service() {
         val filter = IntentFilter(ACTION_UPDATE_FLOAT)
         ContextCompat.registerReceiver(this, floatReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         receiverRegistered = true
+
+        PrSocialAccessibilityService.isPaused = false
+        PrSocialAccessibilityService.isRunning = true
     }
 
     private fun overlayType(): Int {
@@ -129,6 +136,7 @@ class FloatingOverlayService : Service() {
         }
 
         btnStop.setOnClickListener {
+            overlayActive = false
             PrSocialAccessibilityService.isRunning = false
             PrSocialAccessibilityService.isPaused = false
             stopSelf()
@@ -183,6 +191,7 @@ class FloatingOverlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        overlayActive = false
         if (receiverRegistered) {
             try {
                 unregisterReceiver(floatReceiver)
