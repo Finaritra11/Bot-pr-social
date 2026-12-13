@@ -65,7 +65,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        refreshAccessibilityStatus()
         if (!receiverRegistered) {
             val filter = IntentFilter(PrSocialAccessibilityService.ACTION_LOG)
             ContextCompat.registerReceiver(
@@ -76,12 +75,20 @@ class MainActivity : AppCompatActivity() {
             )
             receiverRegistered = true
         }
+        if (FloatingOverlayService.overlayActive && !PrSocialAccessibilityService.isRunning) {
+            PrSocialAccessibilityService.isPaused = false
+            PrSocialAccessibilityService.isRunning = true
+        }
+        refreshAccessibilityStatus()
     }
 
     override fun onPause() {
         super.onPause()
         if (receiverRegistered) {
-            unregisterReceiver(logReceiver)
+            try {
+                unregisterReceiver(logReceiver)
+            } catch (_: Exception) {
+            }
             receiverRegistered = false
         }
     }
@@ -207,6 +214,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnStopBot.setOnClickListener {
+            FloatingOverlayService.overlayActive = false
             PrSocialAccessibilityService.isRunning = false
             PrSocialAccessibilityService.isPaused = false
             stopService(Intent(this, FloatingOverlayService::class.java))
@@ -215,6 +223,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnResetBot.setOnClickListener {
+            FloatingOverlayService.overlayActive = false
             PrSocialAccessibilityService.resetState()
             stopService(Intent(this, FloatingOverlayService::class.java))
             logBuilder.clear()
