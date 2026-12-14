@@ -221,7 +221,7 @@ class MainActivity : AppCompatActivity() {
 
         startService(Intent(this, FloatingOverlayService::class.java))
         refreshAccessibilityStatus()
-        appendLog("Robot démarré (session #$nextSession, Instagram uniquement).")
+        appendLog("Robot démarré (session #$nextSession, IG Abonnements + J'aime).")
     }
 
     private fun stopBotSession(clearLogs: Boolean = false) {
@@ -231,9 +231,9 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("bot_paused", false)
             .commit()
 
-        FloatingOverlayService.overlayActive = false
         PrSocialAccessibilityService.isRunning = false
         PrSocialAccessibilityService.isPaused = false
+        FloatingOverlayService.overlayActive = false
         stopService(Intent(this, FloatingOverlayService::class.java))
 
         if (clearLogs) {
@@ -243,7 +243,7 @@ class MainActivity : AppCompatActivity() {
             renderLogs()
             Toast.makeText(this, "Robot réinitialisé", Toast.LENGTH_SHORT).show()
         } else {
-            appendLog("Robot arrêté.")
+            appendLog("Robot arrêté proprement.")
         }
         refreshAccessibilityStatus()
     }
@@ -326,7 +326,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshAccessibilityStatus() {
         val enabled = isAccessibilityServiceEnabled()
-        val running = PrSocialAccessibilityService.isRunning ||
+        val running = PrSocialAccessibilityService.isRunning &&
             openBotPrefs(this).getBoolean("bot_running", false)
         val state = if (running) "ACTIF" else "INACTIF"
         tvServiceStatus.text = if (enabled) {
