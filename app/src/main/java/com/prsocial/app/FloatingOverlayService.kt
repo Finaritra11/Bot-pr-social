@@ -15,7 +15,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.TextView
-import com.prsocial.app.R
 
 class FloatingOverlayService : Service() {
 
@@ -94,10 +93,11 @@ class FloatingOverlayService : Service() {
             y = 180
         }
 
+        // Remplace overlay_floating_bot, tv_float_status et btn_float_pause par les noms exacts de ton XML
         val view = inflater.inflate(R.layout.overlay_floating_bot, null)
         floatView = view
-        statusText = view.findViewById(R.id.tv_float_status)
-        pauseButton = view.findViewById(R.id.btn_float_pause)
+        statusText = view.findViewById<TextView>(R.id.tv_float_status)
+        pauseButton = view.findViewById<ImageView>(R.id.btn_float_pause)
 
         val prefs = openBotPrefs(this)
         val initiallyPaused = prefs.getBoolean("bot_paused", false)
