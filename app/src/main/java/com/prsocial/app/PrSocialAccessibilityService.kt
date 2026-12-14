@@ -17,6 +17,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         const val ACTION_LOG = "com.prsocial.app.ACTION_BOT_LOG"
         const val EXTRA_LOG_MSG = "extra_log_msg"
         const val CHROME_PACKAGE = "com.android.chrome"
+        private const val ULTRA_PRO_PRE_VERIFY_WAIT_MS = 2000L
 
         @Volatile
         var isRunning: Boolean = false
@@ -57,6 +58,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     private var actionClickedAt = 0L
     private var backSentForProfile = false
 
+    private var verifyReadyAt = 0L
     private var verifyInProgress = false
     private var verifyClickedAt = 0L
     private var verifyAttemptsOnTask = 0
@@ -137,6 +139,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
         if (currentStep != next) {
             currentStep = next
             stepEnteredAt = now
+            if (next != Step.CLICK_VERIFY) {
+                verifyReadyAt = 0L
+            }
             updateFloat(next.label, -1, -1, false)
         }
     }
@@ -147,6 +152,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         actionClickedOnInstagram = false
         actionClickedAt = 0L
         backSentForProfile = false
+        verifyReadyAt = 0L
         verifyInProgress = false
         verifyClickedAt = 0L
         verifyAttemptsOnTask = 0
@@ -186,7 +192,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             activeSessionId = sessionId
             isRunning = true
             resetAllState()
-            publishLog("Session #$sessionId active : actif uniquement sur Chrome ou Instagram.")
+            publishLog("Session #$sessionId active : attente 2s avant vérif en Ultra Pro.")
             updateFloat(currentStep.label, -1, -1, false)
         }
         isPaused = prefPaused
@@ -331,10 +337,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             return
         }
 
-        val delayMs = getStepDelayMs(speedMode, minDelaySec, maxDelaySec)
         val now = System.currentTimeMillis()
-        if (lastActionTime > 0L && (now - lastActionTime) < delayMs) return
-
         val allTexts = collectAllTexts(root)
         val screenText = allTexts.joinToString(" ").lowercase()
 
@@ -355,6 +358,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             if (verificationDone) {
                 verifyInProgress = false
                 verifyClickedAt = 0L
+                verifyReadyAt = 0L
                 if (nextNode != null) {
                     setStep(Step.CLICK_NEXT_TASK)
                 } else {
@@ -366,6 +370,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 return
             } else {
                 verifyInProgress = false
+                verifyReadyAt = now
                 setStep(Step.CLICK_VERIFY)
             }
         }
@@ -387,6 +392,31 @@ class PrSocialAccessibilityService : AccessibilityService() {
             }
             setStep(targetStep)
         }
+
+        // Attente de 2s avant de cliquer sur la vérification uniquement en mode "Ultra Pro"
+        if (
+            speedMode == "Ultra Pro" &&
+            currentStep == Step.CLICK_VERIFY &&
+            isOnChrome &&
+            verifyNode != null &&
+            !isForbidden(getNodeText(verifyNode)) &&
+            !verifyInProgress
+        ) {
+            if (verifyReadyAt == 0L) {
+                verifyReadyAt = now
+                updateFloat("5/6 Ultra Pro 2s...", -1, -1, false)
+                return
+            }
+            val waitedMs = now - verifyReadyAt
+            if (waitedMs < ULTRA_PRO_PRE_VERIFY_WAIT_MS) {
+                val remainingSec = ((ULTRA_PRO_PRE_VERIFY_WAIT_MS - waitedMs + 999L) / 1000L).coerceAtLeast(1L)
+                updateFloat("5/6 Vérif dans ${remainingSec}s...", -1, -1, false)
+                return
+            }
+        }
+
+        val delayMs = getStepDelayMs(speedMode, minDelaySec, maxDelaySec)
+        if (lastActionTime > 0L && (now - lastActionTime) < delayMs) return
 
         when (currentStep) {
             Step.SELECT_TASK -> {
@@ -430,6 +460,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         lastActionTime = now
                         markClick(key, now)
                         igLinkOpenedOnTask = false
+                        verifyReadyAt = 0L
                         verifyInProgress = false
                         verifyClickedAt = 0L
                         clickNode(startNode, "2/6 Commencer")
@@ -539,6 +570,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 if (verifyNode != null && !isForbidden(getNodeText(verifyNode))) {
                     if (verifyAttemptsOnTask >= 3) {
                         verifyInProgress = false
+                        verifyReadyAt = 0L
                         publishLog("5/6 : vérifications terminées -> passage 6/6.")
                         setStep(Step.CLICK_NEXT_TASK)
                         return
@@ -547,19 +579,22 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     if (canClick(key, now)) {
                         lastActionTime = now
                         verifyClickedAt = now
+                        verifyReadyAt = 0L
                         verifyInProgress = true
                         verifyAttemptsOnTask++
                         markClick(key, now)
                         completedTasksCount++
                         openBotPrefs(this).edit().putInt("completed_tasks_count", completedTasksCount).commit()
                         clickNode(verifyNode, "5/6 Vérifier (#$completedTasksCount)")
-                        publishLog("5/6 : clic 'Vérifier' (#$completedTasksCount) -> attente validation complète.")
+                        publishLog("5/6 : clic 'Vérifier' (#$completedTasksCount) -> attente validation.")
                     }
                 } else if (nextNode != null && !isForbidden(getNodeText(nextNode))) {
                     verifyInProgress = false
+                    verifyReadyAt = 0L
                     setStep(Step.CLICK_NEXT_TASK)
                 } else if ((now - stepEnteredAt) > 6000L) {
                     verifyInProgress = false
+                    verifyReadyAt = 0L
                     resetTaskMemory()
                     setStep(Step.SELECT_TASK)
                 } else {
