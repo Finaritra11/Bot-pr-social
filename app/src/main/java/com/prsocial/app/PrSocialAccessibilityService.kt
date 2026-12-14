@@ -38,11 +38,16 @@ class PrSocialAccessibilityService : AccessibilityService() {
     private var lastHeartbeatLogTime = 0L
     private var lastClickedKey = ""
     private var lastClickedAt = 0L
-    private var lastScreenSummary = ""
+    private var lastScreenSummary = "en attente"
 
+    private var openedInstagramForCurrentTask = false
     private var followClickedOnCurrentProfile = false
     private var followClickedAt = 0L
     private var backTriggeredForCurrentProfile = false
+    private var verifyAttemptsForTask = 0
+    private var lastVerifyAttemptAt = 0L
+    private var lastBackTime = 0L
+    private var noActionSince = 0L
 
     private val forbiddenTexts = listOf(
         "le lien ne marche pas",
@@ -129,6 +134,15 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun resetTaskFlags() {
+        openedInstagramForCurrentTask = false
+        followClickedOnCurrentProfile = false
+        followClickedAt = 0L
+        backTriggeredForCurrentProfile = false
+        verifyAttemptsForTask = 0
+        lastVerifyAttemptAt = 0L
+    }
+
     private fun isLikeTaskText(text: String): Boolean {
         val lower = text.lowercase()
         return likeTaskKeywords.any { lower.contains(it) }
@@ -185,9 +199,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
         lastClickedKey = ""
         lastClickedAt = 0L
         lastScreenSummary = "en attente"
-        followClickedOnCurrentProfile = false
-        followClickedAt = 0L
-        backTriggeredForCurrentProfile = false
+        noActionSince = 0L
+        resetTaskFlags()
     }
 
     override fun onServiceConnected() {
@@ -195,7 +208,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         instance = this
         activeSessionId = -1L
         syncSessionState()
-        publishLog("Service prêt : lecture directe de l'écran activée.")
+        publishLog("Service prêt : priorité Vérifier après ouverture IG.")
         handler.removeCallbacks(loopRunnable)
         handler.postDelayed(loopRunnable, 500L)
     }
@@ -318,9 +331,12 @@ class PrSocialAccessibilityService : AccessibilityService() {
         val allTexts = collectAllTexts(root)
         val screenText = allTexts.joinToString(" ").lowercase()
 
-        // 1. Si l'application Instagram est ouverte : lire l'écran IG (Suivre puis retour Chrome)
+        // 1. Dans l'application Instagram : cliquer Suivre puis revenir vers Chrome
         if (isOnInstagramApp) {
+            noActionSince = 0L
             lastScreenSummary = "Instagram"
+            openedInstagramForCurrentTask = true
+
             if (!followClickedOnCurrentProfile) {
                 val followBtn = findExactFollowButton(root)
                 if (followBtn != null) {
@@ -341,7 +357,17 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     followClickedAt = now
                     publishLog("Écran IG : déjà suivi -> retour Chrome.")
                 } else {
-                    logWaiting(now, "Écran IG : bouton 'Suivre' non visible.")
+                    if (followClickedAt == 0L) followClickedAt = now
+                    if ((now - followClickedAt) >= 4500L) {
+                        backTriggeredForCurrentProfile = true
+                        followClickedOnCurrentProfile = false
+                        lastActionTime = now
+                        updateFloat("Retour Chrome", -1, -1, false)
+                        publishLog("Écran IG : bouton Suivre absent -> retour Chrome.")
+                        bringChromeToFrontImmediately()
+                    } else {
+                        logWaiting(now, "Écran IG : recherche du bouton 'Suivre'...")
+                    }
                     return
                 }
             }
@@ -364,8 +390,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
         followClickedOnCurrentProfile = false
         backTriggeredForCurrentProfile = false
 
-        // 2. Si l'écran indique qu'il n'y a plus de place / tâche indisponible
+        // 2. Tâche sans place ou indisponible
         if (isTaskUnavailable(screenText)) {
+            noActionSince = 0L
             lastScreenSummary = "Sans place / indisponible"
             val nextNode = findNodeByKeywords(root, listOf("tâche suivante", "tache suivante", "next task"))
             if (nextNode != null && !isForbidden(getNodeText(nextNode))) {
@@ -373,6 +400,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 if (canClick(key, now)) {
                     lastActionTime = now
                     markClick(key, now)
+                    resetTaskFlags()
                     clickNode(nextNode, "Tâche suivante")
                     publishLog("Écran : tâche sans place -> clic 'Tâche suivante'.")
                 }
@@ -385,6 +413,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 if (canClick(key, now)) {
                     lastActionTime = now
                     markClick(key, now)
+                    resetTaskFlags()
                     clickNode(taskNode, "Suivi IG")
                     publishLog("Écran : sélection abonnement IG '$label'.")
                 }
@@ -395,9 +424,50 @@ class PrSocialAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 3. Si le bouton "Commencer" est affiché sur l'écran : lire et cliquer dessus (et pas autre chose)
+        val verifyNode = findNodeByKeywords(
+            root,
+            listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier", "verify")
+        )
+        val linkNode = findInstagramLinkOnlyNode(root)
+
+        // 3. Priorité à "Vérifier" si Instagram a déjà été ouvert pour cette tâche
+        if (openedInstagramForCurrentTask && verifyNode != null && !isForbidden(getNodeText(verifyNode))) {
+            noActionSince = 0L
+            lastScreenSummary = "Vérifier"
+            if (verifyAttemptsForTask >= 3) {
+                val nextNode = findNodeByKeywords(root, listOf("tâche suivante", "tache suivante", "next task"))
+                if (nextNode != null && !isForbidden(getNodeText(nextNode))) {
+                    val key = "verify_skip_next"
+                    if (canClick(key, now)) {
+                        lastActionTime = now
+                        markClick(key, now)
+                        resetTaskFlags()
+                        clickNode(nextNode, "Tâche suivante")
+                        publishLog("Écran : vérifications épuisées -> 'Tâche suivante'.")
+                    }
+                    return
+                }
+            }
+            if ((now - lastVerifyAttemptAt) >= 2200L) {
+                val key = "screen_verify_${verifyAttemptsForTask}"
+                if (canClick(key, now)) {
+                    lastActionTime = now
+                    lastVerifyAttemptAt = now
+                    verifyAttemptsForTask++
+                    markClick(key, now)
+                    completedTasksCount++
+                    openBotPrefs(this).edit().putInt("completed_tasks_count", completedTasksCount).commit()
+                    clickNode(verifyNode, "Vérifier (#$completedTasksCount)")
+                    publishLog("Écran : 'Vérifier' affiché -> clic (#$completedTasksCount, essai $verifyAttemptsForTask).")
+                }
+            }
+            return
+        }
+
+        // 4. Bouton "Commencer" (en ignorant les tâches J'aime et les décomptes)
         val startNode = findNodeByKeywords(root, listOf("commencer", "start"))
         if (startNode != null && !isForbidden(getNodeText(startNode))) {
+            noActionSince = 0L
             if (isLikeTaskText(screenText)) {
                 lastScreenSummary = "Tâche J'aime ignorée"
                 publishLog("Écran : tâche J'aime détectée -> ignorée.")
@@ -415,77 +485,98 @@ class PrSocialAccessibilityService : AccessibilityService() {
             if (canClick(key, now)) {
                 lastActionTime = now
                 markClick(key, now)
+                resetTaskFlags()
                 clickNode(startNode, "Commencer")
                 publishLog("Écran : 'Commencer' affiché -> clic.")
             }
             return
         }
 
-        // 4. Si un lien Instagram est affiché sur l'écran : cliquer dessus pour ouvrir Instagram
-        val linkNode = findInstagramLinkOnlyNode(root)
-        if (linkNode != null) {
+        // 5. Lien Instagram (si pas encore ouvert pour cette tâche)
+        if (!openedInstagramForCurrentTask && linkNode != null) {
+            noActionSince = 0L
             lastScreenSummary = "Lien IG"
             val key = "screen_ig_link"
             if (canClick(key, now)) {
                 lastActionTime = now
                 markClick(key, now)
+                openedInstagramForCurrentTask = true
                 clickLinkLeftZone(linkNode, "Lien Instagram")
                 publishLog("Écran : lien Instagram affiché -> clic.")
             }
             return
         }
 
-        // 5. Si "Vérifier" est affiché sur l'écran (uniquement quand il n'y a ni lien IG ni "Commencer" actif)
-        val verifyNode = findNodeByKeywords(
-            root,
-            listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier")
-        )
-        if (verifyNode != null && !isForbidden(getNodeText(verifyNode))) {
+        // 6. Bouton "Vérifier" si aucun lien IG n'est affiché
+        if (verifyNode != null && !isForbidden(getNodeText(verifyNode)) && linkNode == null) {
+            noActionSince = 0L
             lastScreenSummary = "Vérifier"
-            val key = "screen_verify"
-            if (canClick(key, now)) {
-                lastActionTime = now
-                markClick(key, now)
-                completedTasksCount++
-                openBotPrefs(this).edit().putInt("completed_tasks_count", completedTasksCount).commit()
-                clickNode(verifyNode, "Vérifier (#$completedTasksCount)")
-                publishLog("Écran : 'Vérifier' affiché -> clic (#$completedTasksCount).")
+            if ((now - lastVerifyAttemptAt) >= 2200L) {
+                val key = "screen_verify_direct"
+                if (canClick(key, now)) {
+                    lastActionTime = now
+                    lastVerifyAttemptAt = now
+                    verifyAttemptsForTask++
+                    markClick(key, now)
+                    completedTasksCount++
+                    openBotPrefs(this).edit().putInt("completed_tasks_count", completedTasksCount).commit()
+                    clickNode(verifyNode, "Vérifier (#$completedTasksCount)")
+                    publishLog("Écran : 'Vérifier' affiché -> clic (#$completedTasksCount).")
+                }
             }
             return
         }
 
-        // 6. Si "Tâche suivante" est affiché sur l'écran
+        // 7. Bouton "Tâche suivante"
         val nextNode = findNodeByKeywords(root, listOf("tâche suivante", "tache suivante", "next task"))
         if (nextNode != null && !isForbidden(getNodeText(nextNode))) {
+            noActionSince = 0L
             lastScreenSummary = "Tâche suivante"
             val key = "screen_next"
             if (canClick(key, now)) {
                 lastActionTime = now
                 markClick(key, now)
+                resetTaskFlags()
                 clickNode(nextNode, "Tâche suivante")
                 publishLog("Écran : 'Tâche suivante' affiché -> clic.")
             }
             return
         }
 
-        // 7. Sinon, lire la liste des tâches et cliquer sur une tâche Abonnement Instagram (en ignorant les J'aime)
+        // 8. Sélection d'une tâche Abonnement Instagram (en ignorant les J'aime)
         lastScreenSummary = "Liste tâches"
         val taskNode = findInstagramFollowTaskNode(root)
         if (taskNode != null && !isForbidden(getNodeText(taskNode))) {
+            noActionSince = 0L
             val label = getNodeText(taskNode)
             val key = "screen_task_${label.lowercase()}"
             if (canClick(key, now)) {
                 lastActionTime = now
                 markClick(key, now)
+                resetTaskFlags()
                 clickNode(taskNode, "Abonnement IG")
                 publishLog("Écran : tâche abonnement IG '$label' détectée -> clic.")
             }
-        } else {
-            updateFloat("Recherche suivi IG...", -1, -1, false)
-            logWaiting(now, "Écran : aucune tâche abonnement IG visible.")
+            return
         }
-    }
 
+        // 9. Retour arrière si l'écran reste sans action exploitable
+        if (noActionSince == 0L) {
+            noActionSince = now
+        } else if ((now - noActionSince) >= 5000L && (now - lastBackTime) >= 6000L) {
+            lastBackTime = now
+            lastActionTime = now
+            noActionSince = now
+            updateFloat("Retour arrière", -1, -1, false)
+            publishLog("Écran sans action -> retour arrière.")
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            return
+        }
+
+        updateFloat("Recherche suivi IG...", -1, -1, false)
+        logWaiting(now, "Écran : aucune tâche abonnement IG visible.")
+    }
+    
     private fun findExactFollowButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
