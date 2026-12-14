@@ -15,6 +15,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.TextView
+import com.prsocial.app.R
 
 class FloatingOverlayService : Service() {
 
