@@ -13,7 +13,7 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.ImageView
+import android.widget.Button
 import android.widget.TextView
 
 class FloatingOverlayService : Service() {
@@ -36,7 +36,8 @@ class FloatingOverlayService : Service() {
     private var floatView: View? = null
     private var cursorView: View? = null
     private var statusText: TextView? = null
-    private var pauseButton: ImageView? = null
+    private var pauseButton: Button? = null
+    private var stopButton: Button? = null
 
     private val updateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -93,11 +94,11 @@ class FloatingOverlayService : Service() {
             y = 180
         }
 
-        // Remplace overlay_floating_bot, tv_float_status et btn_float_pause par les noms exacts de ton XML
-        val view = inflater.inflate(R.layout.overlay_floating_bot, null)
+        val view = inflater.inflate(R.layout.floating, null)
         floatView = view
-        statusText = view.findViewById<TextView>(R.id.tv_float_status)
-        pauseButton = view.findViewById<ImageView>(R.id.btn_float_pause)
+        statusText = view.findViewById<TextView>(R.id.tvFloatStep)
+        pauseButton = view.findViewById<Button>(R.id.btnFloatPause)
+        stopButton = view.findViewById<Button>(R.id.btnFloatStop)
 
         val prefs = openBotPrefs(this)
         val initiallyPaused = prefs.getBoolean("bot_paused", false)
@@ -107,6 +108,7 @@ class FloatingOverlayService : Service() {
             initiallyPaused -> "IG Bot · En pause"
             else -> "IG Bot · Prêt"
         }
+        pauseButton?.text = if (initiallyPaused) "REPRENDRE" else "PAUSE"
 
         var initialX = 0
         var initialY = 0
@@ -140,7 +142,20 @@ class FloatingOverlayService : Service() {
             val nextPaused = !currentPrefs.getBoolean("bot_paused", false)
             currentPrefs.edit().putBoolean("bot_paused", nextPaused).commit()
             PrSocialAccessibilityService.isPaused = nextPaused
+            pauseButton?.text = if (nextPaused) "REPRENDRE" else "PAUSE"
             statusText?.text = if (nextPaused) "IG Bot · En pause" else "IG Bot · Repris"
+        }
+
+        stopButton?.setOnClickListener {
+            val currentPrefs = openBotPrefs(this)
+            currentPrefs.edit()
+                .putBoolean("bot_running", false)
+                .putBoolean("bot_paused", false)
+                .commit()
+            PrSocialAccessibilityService.isRunning = false
+            PrSocialAccessibilityService.isPaused = false
+            pauseButton?.text = "PAUSE"
+            statusText?.text = "IG Bot · Arrêté"
         }
 
         try {
@@ -177,6 +192,7 @@ class FloatingOverlayService : Service() {
         cursorView = null
         statusText = null
         pauseButton = null
+        stopButton = null
         super.onDestroy()
     }
 }
