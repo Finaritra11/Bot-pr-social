@@ -75,14 +75,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
         "link does not work"
     )
 
-    private val verifyKeywords = listOf(
-        "vérifier mon abonnement",
-        "verifier mon abonnement",
-        "vérifier",
-        "verifier",
-        "verify"
-    )
-
     private val blockedPlatforms = listOf(
         "github",
         "tiktok",
@@ -316,7 +308,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     private fun findVerifyButtonNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        // 1. Recherche prioritaire exacte ou contenant "vérifier mon abonnement" / "verifier mon abonnement"
         val exactOrSub = findNodeByKeywords(
             root,
             listOf("vérifier mon abonnement", "verifier mon abonnement")
@@ -324,7 +315,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
         if (exactOrSub != null && !isForbidden(getNodeText(exactOrSub))) {
             return exactOrSub
         }
-        // 2. Sinon "vérifier" / "verifier" / "verify" hors texte interdit
         val fallback = findNodeByKeywords(root, listOf("vérifier", "verifier", "verify"))
         if (fallback != null && !isForbidden(getNodeText(fallback))) {
             return fallback
