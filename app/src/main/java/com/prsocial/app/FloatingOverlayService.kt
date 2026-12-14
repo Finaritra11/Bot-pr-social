@@ -30,6 +30,21 @@ class FloatingOverlayService : Service() {
 
         @Volatile
         var overlayActive: Boolean = false
+
+        @Volatile
+        var instance: FloatingOverlayService? = null
+
+        fun pushUpdate(context: Context, text: String, x: Int = -1, y: Int = -1, showCursor: Boolean = false) {
+            instance?.applyState(text, x, y, showCursor)
+            val intent = Intent(ACTION_UPDATE_FLOAT).apply {
+                setPackage(context.packageName)
+                putExtra(EXTRA_FLOAT_TEXT, text)
+                putExtra(EXTRA_CURSOR_X, x)
+                putExtra(EXTRA_CURSOR_Y, y)
+                putExtra(EXTRA_SHOW_CURSOR, showCursor)
+            }
+            context.sendBroadcast(intent)
+        }
     }
 
     private lateinit var windowManager: WindowManager
@@ -42,22 +57,28 @@ class FloatingOverlayService : Service() {
     private val updateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != ACTION_UPDATE_FLOAT) return
-            val text = intent.getStringExtra(EXTRA_FLOAT_TEXT)
+            val text = intent.getStringExtra(EXTRA_FLOAT_TEXT).orEmpty()
             val x = intent.getIntExtra(EXTRA_CURSOR_X, -1)
             val y = intent.getIntExtra(EXTRA_CURSOR_Y, -1)
             val showCursor = intent.getBooleanExtra(EXTRA_SHOW_CURSOR, false)
-
-            if (!text.isNullOrBlank()) {
-                statusText?.text = text
-            }
-            updateCursorPosition(x, y, showCursor)
+            applyState(text, x, y, showCursor)
         }
+    }
+
+    fun applyState(text: String, x: Int, y: Int, showCursor: Boolean) {
+        if (text.isNotBlank()) {
+            statusText?.text = text
+        }
+        val paused = PrSocialAccessibilityService.isPaused
+        pauseButton?.text = if (paused) "REPRENDRE" else "PAUSE"
+        updateCursorPosition(x, y, showCursor)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
         val filter = IntentFilter(ACTION_UPDATE_FLOAT)
@@ -178,6 +199,9 @@ class FloatingOverlayService : Service() {
     override fun onDestroy() {
         isShowing = false
         overlayActive = false
+        if (instance === this) {
+            instance = null
+        }
         try {
             unregisterReceiver(updateReceiver)
         } catch (_: Exception) {
