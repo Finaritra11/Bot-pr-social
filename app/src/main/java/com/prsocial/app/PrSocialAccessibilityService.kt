@@ -179,6 +179,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     private fun syncSessionState() {
         val prefs = openBotPrefs(this)
+        completedTasksCount = prefs.getInt("completed_tasks_count", completedTasksCount)
+
         val prefRunning = prefs.getBoolean("bot_running", false)
         val prefPaused = prefs.getBoolean("bot_paused", false)
         val sessionId = prefs.getLong("bot_session_id", 0L)
@@ -193,12 +195,17 @@ class PrSocialAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (sessionId != activeSessionId || !isRunning) {
+        val isNewSession = sessionId != activeSessionId
+        val wasNotRunning = !isRunning
+
+        if (isNewSession || wasNotRunning) {
             activeSessionId = sessionId
             isRunning = true
+            isPaused = prefPaused
             resetAllState()
-            publishLog("Session #$sessionId active : ciblage strict 'Vérifier mon abonnement'.")
-            updateFloat(currentStep.label, -1, -1, false)
+            publishLog("Session #$sessionId démarrée : étapes réinitialisées (1/6), compteur conservé ($completedTasksCount).")
+            updateFloat(if (isPaused) "IG Bot · En pause" else currentStep.label, -1, -1, false)
+            return
         }
 
         if (prefPaused != isPaused) {
@@ -207,8 +214,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 updateFloat("IG Bot · En pause", -1, -1, false)
                 publishLog("Bot mis en pause.")
             } else if (isRunning) {
+                stepEnteredAt = System.currentTimeMillis()
                 updateFloat(currentStep.label, -1, -1, false)
-                publishLog("Bot repris.")
+                publishLog("Bot repris à l'étape ${currentStep.label}.")
             }
         }
     }
@@ -226,6 +234,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         activeSessionId = -1L
+        isRunning = false
+        isPaused = false
         syncSessionState()
         publishLog("Service prêt.")
         handler.removeCallbacks(loopRunnable)
@@ -331,6 +341,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
 
         val prefs = openBotPrefs(this)
+        completedTasksCount = prefs.getInt("completed_tasks_count", completedTasksCount)
         val dailyLimit = prefs.getInt("daily_limit", 0)
         val minDelaySec = prefs.getInt("min_delay_sec", 2).coerceAtLeast(1)
         val maxDelaySec = prefs.getInt("max_delay_sec", 4).coerceAtLeast(minDelaySec)
