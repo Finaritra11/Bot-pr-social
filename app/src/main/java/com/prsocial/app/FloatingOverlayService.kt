@@ -27,6 +27,9 @@ class FloatingOverlayService : Service() {
 
         @Volatile
         var isShowing: Boolean = false
+
+        @Volatile
+        var overlayActive: Boolean = false
     }
 
     private lateinit var windowManager: WindowManager
@@ -66,6 +69,7 @@ class FloatingOverlayService : Service() {
 
         createOverlayViews()
         isShowing = true
+        overlayActive = true
     }
 
     private fun createOverlayViews() {
@@ -157,6 +161,7 @@ class FloatingOverlayService : Service() {
 
     override fun onDestroy() {
         isShowing = false
+        overlayActive = false
         try {
             unregisterReceiver(updateReceiver)
         } catch (_: Exception) {
