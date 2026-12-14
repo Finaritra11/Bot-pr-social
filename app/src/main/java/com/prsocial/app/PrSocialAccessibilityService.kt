@@ -195,7 +195,17 @@ class PrSocialAccessibilityService : AccessibilityService() {
             publishLog("Session #$sessionId active : attente 2s avant vérif en Ultra Pro.")
             updateFloat(currentStep.label, -1, -1, false)
         }
-        isPaused = prefPaused
+
+        if (prefPaused != isPaused) {
+            isPaused = prefPaused
+            if (isPaused) {
+                updateFloat("IG Bot · En pause", -1, -1, false)
+                publishLog("Bot mis en pause.")
+            } else if (isRunning) {
+                updateFloat(currentStep.label, -1, -1, false)
+                publishLog("Bot repris.")
+            }
+        }
     }
 
     private fun resetAllState() {
@@ -254,6 +264,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     private fun bringChromeToFrontImmediately(): Boolean {
+        if (!isRunning || isPaused) return false
         return try {
             val launchIntent = packageManager.getLaunchIntentForPackage(CHROME_PACKAGE)
             if (launchIntent != null) {
@@ -288,7 +299,12 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
     
     private fun runScreenDrivenSteps(event: AccessibilityEvent?) {
-        if (!isRunning || isPaused) return
+        if (!isRunning || isPaused) {
+            if (isRunning && isPaused) {
+                updateFloat("IG Bot · En pause", -1, -1, false)
+            }
+            return
+        }
 
         val prefs = openBotPrefs(this)
         val dailyLimit = prefs.getInt("daily_limit", 0)
@@ -307,17 +323,16 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
         if (longPauseEvery > 0 && completedTasksCount > 0 && completedTasksCount % longPauseEvery == 0) {
             completedTasksCount++
+            prefs.edit().putInt("completed_tasks_count", completedTasksCount).putBoolean("bot_paused", true).commit()
             isPaused = true
-            prefs.edit().putBoolean("bot_paused", true).commit()
-            clearStoredBotData(this, "pause longue après $longPauseEvery tâches")
-            publishLog("Données effacées · Pause longue (45s)...")
+            publishLog("Pause longue (45s) après $longPauseEvery tâches · Données conservées.")
             updateFloat("Pause longue 45s", -1, -1, false)
             handler.postDelayed({
-                if (openBotPrefs(this).getBoolean("bot_running", false)) {
+                val currentPrefs = openBotPrefs(this)
+                if (currentPrefs.getBoolean("bot_running", false)) {
                     isRunning = true
                     isPaused = false
-                    openBotPrefs(this).edit().putBoolean("bot_paused", false).commit()
-                    resetAllState()
+                    currentPrefs.edit().putBoolean("bot_paused", false).commit()
                     publishLog("Reprise de la boucle.")
                     updateFloat(currentStep.label, -1, -1, false)
                 }
@@ -628,7 +643,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
     }
     
-    private fun isCurrentScreenChromeOrInstagram(): Boolean {
+    private fun canExecuteTouchAction(): Boolean {
+        if (!isRunning || isPaused) return false
         val root = findBestRootWindow() ?: return false
         val pkg = (root.packageName?.toString() ?: "").lowercase()
         return pkg.contains("chrome") || pkg.contains("instagram")
@@ -756,7 +772,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     private fun clickLinkLeftZone(node: AccessibilityNodeInfo, label: String) {
-        if (!isCurrentScreenChromeOrInstagram()) return
+        if (!canExecuteTouchAction()) return
         val rect = Rect()
         node.getBoundsInScreen(rect)
         val x = (rect.left + (rect.width() * 0.35f)).toInt().coerceAtLeast(rect.left + 12)
@@ -769,7 +785,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     private fun clickNode(node: AccessibilityNodeInfo, label: String) {
-        if (!isCurrentScreenChromeOrInstagram()) return
+        if (!canExecuteTouchAction()) return
         val rect = Rect()
         node.getBoundsInScreen(rect)
         val x = rect.centerX()
@@ -782,7 +798,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     private fun performClickOnHierarchy(node: AccessibilityNodeInfo) {
-        if (!isCurrentScreenChromeOrInstagram()) return
+        if (!canExecuteTouchAction()) return
         var current: AccessibilityNodeInfo? = node
         while (current != null) {
             if (current.isClickable) {
@@ -795,7 +811,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     private fun tapAt(x: Float, y: Float) {
-        if (!isCurrentScreenChromeOrInstagram()) return
+        if (!canExecuteTouchAction()) return
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
