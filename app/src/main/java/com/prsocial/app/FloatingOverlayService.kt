@@ -112,7 +112,7 @@ class FloatingOverlayService : Service() {
         var initialTouchX = 0f
         var initialTouchY = 0f
 
-        view.setOnTouchListener { v, event ->
+        floatView?.setOnTouchListener { v: View, event: MotionEvent ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = params.x
