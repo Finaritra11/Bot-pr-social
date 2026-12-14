@@ -51,22 +51,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
     private var lastClickedKey = ""
     private var lastClickedAt = 0L
 
-    private var followDoneOnProfile = false
+    private var followClickedOnProfile = false
     private var followClickedAt = 0L
     private var backSentForProfile = false
-
-    private var verifyClickedAt = 0L
-    private var verifyAttemptsOnTask = 0
-    private var igLinkClickedOnTask = false
-    private var lastBackAt = 0L
-
-    private val nextTaskKeywords = listOf(
-        "tâche suivante",
-        "tache suivante",
-        "suivante",
-        "next task",
-        "next"
-    )
 
     private val forbiddenTexts = listOf(
         "le lien ne marche pas",
@@ -75,21 +62,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
         "annuler la tache",
         "link doesn't work",
         "link does not work"
-    )
-
-    private val unavailablePhrases = listOf(
-        "plus de place",
-        "aucune place",
-        "tâche indisponible",
-        "tache indisponible",
-        "tâche terminée",
-        "tache terminee",
-        "tâches terminées",
-        "taches terminees",
-        "no spots",
-        "unavailable",
-        "places : 0",
-        "places: 0"
     )
 
     private val blockedPlatforms = listOf(
@@ -104,15 +76,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
         "twitch",
         "discord",
         "spotify"
-    )
-
-    private val likeTaskKeywords = listOf(
-        "j'aime",
-        "j’aime",
-        "like",
-        "aimer",
-        "coeur",
-        "cœur"
     )
 
     private val exactFollowLabels = setOf(
@@ -158,40 +121,18 @@ class PrSocialAccessibilityService : AccessibilityService() {
             currentStep = next
             stepEnteredAt = System.currentTimeMillis()
         }
+        if (next == Step.SELECT_TASK || next == Step.CLICK_START) {
+            followClickedOnProfile = false
+            followClickedAt = 0L
+            backSentForProfile = false
+        }
     }
 
-    private fun resetTaskState() {
-        followDoneOnProfile = false
-        followClickedAt = 0L
-        backSentForProfile = false
-        verifyClickedAt = 0L
-        verifyAttemptsOnTask = 0
-        igLinkClickedOnTask = false
-        lastClickedKey = ""
-        lastClickedAt = 0L
-    }
-
-    private fun isLikeTaskText(text: String): Boolean {
-        val lower = text.lowercase()
-        return likeTaskKeywords.any { lower.contains(it) }
-    }
-
-    private fun isTaskUnavailable(screenText: String): Boolean {
-        val lower = screenText.lowercase()
-        return unavailablePhrases.any { lower.contains(it) }
-    }
-
-    private fun isInstagramFollowTaskText(text: String): Boolean {
+    private fun isInstagramTaskText(text: String): Boolean {
         val lower = text.lowercase()
         if (blockedPlatforms.any { lower.contains(it) }) return false
-        if (isLikeTaskText(lower)) return false
         if (lower.contains("places : 0") || lower.contains("places: 0")) return false
-        val mentionsIg = lower.contains("instagram") || lower.contains("ig") || lower.contains("insta")
-        if (!mentionsIg) return false
-        return lower.contains("abonnement") ||
-            lower.contains("abonner") ||
-            lower.contains("suivre") ||
-            lower.contains("follow")
+        return lower.contains("instagram") || lower.contains("ig") || lower.contains("insta")
     }
 
     private fun syncSessionState() {
@@ -204,7 +145,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             if (isRunning || isPaused || lastActionTime != 0L) {
                 isRunning = false
                 isPaused = false
-                resetAllState()
+                resetState()
                 updateFloat("IG Bot · Arrêté", -1, -1, false)
             }
             return
@@ -213,21 +154,24 @@ class PrSocialAccessibilityService : AccessibilityService() {
         if (sessionId != activeSessionId || !isRunning) {
             activeSessionId = sessionId
             isRunning = true
-            resetAllState()
-            publishLog("Session #$sessionId active : démarrage propre.")
+            resetState()
+            publishLog("Session #$sessionId active : toutes tâches Instagram.")
             updateFloat(currentStep.label, -1, -1, false)
         }
         isPaused = prefPaused
     }
 
-    private fun resetAllState() {
+    private fun resetState() {
         currentStep = Step.SELECT_TASK
         stepEnteredAt = System.currentTimeMillis()
         lastActionTime = 0L
         lastWaitingLogTime = 0L
         lastHeartbeatLogTime = 0L
-        lastBackAt = 0L
-        resetTaskState()
+        lastClickedKey = ""
+        lastClickedAt = 0L
+        followClickedOnProfile = false
+        followClickedAt = 0L
+        backSentForProfile = false
     }
 
     override fun onServiceConnected() {
@@ -300,14 +244,14 @@ class PrSocialAccessibilityService : AccessibilityService() {
     private fun getStepDelayMs(speedMode: String, minDelaySec: Int, maxDelaySec: Int): Long {
         val baseMs = ((minDelaySec + maxDelaySec) / 2.0) * 1000.0
         val factor = when (speedMode) {
-            "Prudent" -> 1.15
-            "Normal" -> 0.80
-            "Rapide" -> 0.50
-            "Turbo" -> 0.30
-            "Ultra Pro" -> 0.15
-            else -> 0.80
+            "Prudent" -> 1.2
+            "Normal" -> 0.85
+            "Rapide" -> 0.55
+            "Turbo" -> 0.35
+            "Ultra Pro" -> 0.20
+            else -> 0.85
         }
-        return (baseMs * factor).toLong().coerceAtLeast(350L)
+        return (baseMs * factor).toLong().coerceAtLeast(450L)
     }
     
     private fun runStepLogic(event: AccessibilityEvent?) {
@@ -340,7 +284,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     isRunning = true
                     isPaused = false
                     openBotPrefs(this).edit().putBoolean("bot_paused", false).commit()
-                    resetAllState()
+                    resetState()
                     publishLog("Reprise de la boucle.")
                     updateFloat(currentStep.label, -1, -1, false)
                 }
@@ -356,44 +300,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
         val pkg = (event?.packageName?.toString() ?: root.packageName?.toString() ?: "").lowercase()
         val isOnInstagram = pkg.contains("instagram")
         val allTexts = collectAllTexts(root)
-        val screenText = allTexts.joinToString(" ").lowercase()
 
         if (isOnInstagram && currentStep != Step.FOLLOW_AND_BACK) {
             goToStep(Step.FOLLOW_AND_BACK)
-        }
-
-        // Si le bouton "Tâche suivante" est visible hors Instagram, priorité pour passer à la tâche suivante
-        val nextNodeGlobal = if (!isOnInstagram) findNodeByKeywords(root, nextTaskKeywords) else null
-        if (!isOnInstagram && nextNodeGlobal != null && !isForbidden(getNodeText(nextNodeGlobal))) {
-            val key = "next_task_global"
-            if (canClick(key, now)) {
-                lastActionTime = now
-                markClick(key, now)
-                resetTaskState()
-                clickNode(nextNodeGlobal, "6/6 Tâche suivante")
-                publishLog("Étape 6/6 : clic sur 'Tâche suivante'.")
-                goToStep(Step.SELECT_TASK)
-            }
-            return
-        }
-
-        // Si la tâche n'a plus de place, revenir proprement à l'étape 1/6
-        if (!isOnInstagram && isTaskUnavailable(screenText)) {
-            resetTaskState()
-            goToStep(Step.SELECT_TASK)
-            updateFloat("Aucune place IG", -1, -1, false)
-            logWaiting(now, "Tâche sans place -> retour sélection 1/6.")
-            return
-        }
-
-        // Si on a cliqué sur Vérifier, attendre la validation / apparition de Tâche suivante
-        if (!isOnInstagram && verifyClickedAt > 0L) {
-            if ((now - verifyClickedAt) < 3500L) {
-                updateFloat("Vérification en cours...", -1, -1, false)
-                return
-            } else {
-                verifyClickedAt = 0L
-            }
         }
 
         when (currentStep) {
@@ -403,53 +312,42 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     return
                 }
                 if (hasNode(root, listOf("commencer", "start"))) {
-                    resetTaskState()
                     goToStep(Step.CLICK_START)
                     return
                 }
-                if (!igLinkClickedOnTask && findInstagramLinkOnlyNode(root) != null) {
+                if (findInstagramLinkOnlyNode(root) != null) {
                     goToStep(Step.CLICK_IG_LINK)
                     return
                 }
-                if (hasNode(root, listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier", "verify"))) {
+                if (hasNode(root, listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier"))) {
                     goToStep(Step.CLICK_VERIFY)
                     return
                 }
+                if (hasNode(root, listOf("tâche suivante", "tache suivante", "next task"))) {
+                    goToStep(Step.CLICK_NEXT_TASK)
+                    return
+                }
 
-                val taskNode = findInstagramFollowTaskNode(root)
+                val taskNode = findInstagramTaskNode(root)
                 if (taskNode != null && !isForbidden(getNodeText(taskNode))) {
                     val label = getNodeText(taskNode)
                     val key = "1_task_${label.lowercase()}"
                     if (canClick(key, now)) {
                         lastActionTime = now
                         markClick(key, now)
-                        resetTaskState()
-                        clickNode(taskNode, "1/6 Suivi IG")
-                        publishLog("Étape 1/6 : sélection abonnement IG '$label'.")
+                        clickNode(taskNode, "1/6 Tâche IG")
+                        publishLog("Étape 1/6 : tâche IG sélectionnée '$label'.")
                         goToStep(Step.CLICK_START)
                     }
                 } else {
                     updateFloat("1/6 Recherche IG...", -1, -1, false)
-                    logWaiting(now, "Étape 1/6 : recherche d'une tâche Abonnement Instagram...")
-                    if ((now - stepEnteredAt) > 8000L && (now - lastBackAt) > 8000L) {
-                        lastBackAt = now
-                        lastActionTime = now
-                        stepEnteredAt = now
-                        publishLog("Étape 1/6 : rien trouvé -> retour arrière.")
-                        performGlobalAction(GLOBAL_ACTION_BACK)
-                    }
+                    logWaiting(now, "Étape 1/6 : recherche d'une tâche Instagram...")
                 }
             }
 
             Step.CLICK_START -> {
                 if (isOnInstagram) {
                     goToStep(Step.FOLLOW_AND_BACK)
-                    return
-                }
-                if (isLikeTaskText(screenText)) {
-                    publishLog("Étape 2/6 : tâche J'aime ignorée -> retour 1/6.")
-                    resetTaskState()
-                    goToStep(Step.SELECT_TASK)
                     return
                 }
                 val startNode = findNodeByKeywords(root, listOf("commencer", "start"))
@@ -464,17 +362,15 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     if (canClick(key, now)) {
                         lastActionTime = now
                         markClick(key, now)
-                        resetTaskState()
                         clickNode(startNode, "2/6 Commencer")
                         publishLog("Étape 2/6 : clic sur 'Commencer'.")
                         goToStep(Step.CLICK_IG_LINK)
                     }
-                } else if (!igLinkClickedOnTask && findInstagramLinkOnlyNode(root) != null) {
+                } else if (findInstagramLinkOnlyNode(root) != null) {
                     goToStep(Step.CLICK_IG_LINK)
-                } else if (hasNode(root, listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier", "verify"))) {
+                } else if (hasNode(root, listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier"))) {
                     goToStep(Step.CLICK_VERIFY)
                 } else if (now - stepEnteredAt > 6000L) {
-                    resetTaskState()
                     goToStep(Step.SELECT_TASK)
                 } else {
                     logWaiting(now, "Étape 2/6 : attente de 'Commencer'...")
@@ -487,23 +383,21 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     return
                 }
                 val linkNode = findInstagramLinkOnlyNode(root)
-                if (linkNode != null && !igLinkClickedOnTask) {
+                if (linkNode != null) {
                     val key = "3_ig_link"
                     if (canClick(key, now)) {
                         lastActionTime = now
                         markClick(key, now)
-                        igLinkClickedOnTask = true
-                        followDoneOnProfile = false
+                        followClickedOnProfile = false
                         followClickedAt = 0L
                         backSentForProfile = false
                         clickLinkLeftZone(linkNode, "3/6 Lien IG")
                         publishLog("Étape 3/6 : clic sur le lien Instagram.")
                         goToStep(Step.FOLLOW_AND_BACK)
                     }
-                } else if (hasNode(root, listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier", "verify"))) {
+                } else if (hasNode(root, listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier"))) {
                     goToStep(Step.CLICK_VERIFY)
                 } else if (now - stepEnteredAt > 6000L) {
-                    resetTaskState()
                     goToStep(Step.SELECT_TASK)
                 } else {
                     logWaiting(now, "Étape 3/6 : attente du lien Instagram...")
@@ -512,13 +406,11 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
             Step.FOLLOW_AND_BACK -> {
                 if (!isOnInstagram) {
-                    if (hasNode(root, listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier", "verify"))) {
+                    if (hasNode(root, listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier"))) {
                         goToStep(Step.CLICK_VERIFY)
                     } else if (hasNode(root, listOf("commencer", "start"))) {
-                        resetTaskState()
                         goToStep(Step.CLICK_START)
                     } else if (now - stepEnteredAt > 6000L) {
-                        resetTaskState()
                         goToStep(Step.SELECT_TASK)
                     } else {
                         logWaiting(now, "Étape 4/6 : attente d'Instagram ou retour PR.SOCIAL...")
@@ -526,7 +418,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     return
                 }
 
-                if (!followDoneOnProfile) {
+                if (!followClickedOnProfile) {
                     val followBtn = findExactFollowButton(root)
                     if (followBtn != null) {
                         val label = getNodeText(followBtn)
@@ -534,7 +426,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         if (canClick(key, now)) {
                             lastActionTime = now
                             markClick(key, now)
-                            followDoneOnProfile = true
+                            followClickedOnProfile = true
                             followClickedAt = now
                             clickNode(followBtn, "4/6 $label")
                             publishLog("Étape 4/6 : clic sur '$label' dans Instagram.")
@@ -542,28 +434,25 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         return
                     }
                     if (hasConfirmedFollowedState(allTexts)) {
-                        followDoneOnProfile = true
+                        followClickedOnProfile = true
                         followClickedAt = now
                         publishLog("Étape 4/6 : déjà suivi -> retour Chrome.")
+                    } else if ((now - stepEnteredAt) > 5000L) {
+                        backSentForProfile = true
+                        lastActionTime = now
+                        updateFloat("4/6 Retour Chrome", -1, -1, false)
+                        publishLog("Étape 4/6 : retour vers Chrome.")
+                        bringChromeToFrontImmediately()
+                        goToStep(Step.CLICK_VERIFY)
                     } else {
-                        if (followClickedAt == 0L) followClickedAt = now
-                        if ((now - followClickedAt) >= 4500L) {
-                            backSentForProfile = true
-                            lastActionTime = now
-                            updateFloat("4/6 Retour Chrome", -1, -1, false)
-                            publishLog("Étape 4/6 : 'Suivre' absent -> retour Chrome.")
-                            bringChromeToFrontImmediately()
-                            goToStep(Step.CLICK_VERIFY)
-                        } else {
-                            logWaiting(now, "Étape 4/6 : recherche de 'Suivre'...")
-                        }
-                        return
+                        logWaiting(now, "Étape 4/6 : recherche du bouton 'Suivre'...")
                     }
+                    return
                 }
 
                 if (!backSentForProfile) {
                     val confirmed = hasConfirmedFollowedState(allTexts)
-                    val elapsed = (now - followClickedAt) >= 900L
+                    val elapsed = (now - followClickedAt) >= 1000L
                     if (confirmed || elapsed) {
                         backSentForProfile = true
                         lastActionTime = now
@@ -582,30 +471,22 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 }
                 val verifyNode = findNodeByKeywords(
                     root,
-                    listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier", "verify")
+                    listOf("vérifier mon abonnement", "verifier mon abonnement", "vérifier", "verifier")
                 )
                 if (verifyNode != null && !isForbidden(getNodeText(verifyNode))) {
-                    if (verifyAttemptsOnTask >= 2) {
-                        publishLog("Étape 5/6 : vérifications effectuées -> 6/6.")
-                        goToStep(Step.CLICK_NEXT_TASK)
-                        return
-                    }
-                    val key = "5_verify_$verifyAttemptsOnTask"
+                    val key = "5_verify"
                     if (canClick(key, now)) {
                         lastActionTime = now
-                        verifyClickedAt = now
-                        verifyAttemptsOnTask++
                         markClick(key, now)
                         completedTasksCount++
                         openBotPrefs(this).edit().putInt("completed_tasks_count", completedTasksCount).commit()
                         clickNode(verifyNode, "5/6 Vérifier (#$completedTasksCount)")
-                        publishLog("Étape 5/6 : clic 'Vérifier' (#$completedTasksCount), attente validation...")
+                        publishLog("Étape 5/6 : clic 'Vérifier' (#$completedTasksCount).")
+                        goToStep(Step.CLICK_NEXT_TASK)
                     }
-                } else if (hasNode(root, listOf("commencer", "start"))) {
-                    resetTaskState()
-                    goToStep(Step.CLICK_START)
+                } else if (hasNode(root, listOf("tâche suivante", "tache suivante", "next task"))) {
+                    goToStep(Step.CLICK_NEXT_TASK)
                 } else if (now - stepEnteredAt > 6000L) {
-                    resetTaskState()
                     goToStep(Step.SELECT_TASK)
                 } else {
                     logWaiting(now, "Étape 5/6 : attente de 'Vérifier'...")
@@ -617,11 +498,19 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     bringChromeToFrontImmediately()
                     return
                 }
-                if (hasNode(root, listOf("commencer", "start"))) {
-                    resetTaskState()
+                val nextNode = findNodeByKeywords(root, listOf("tâche suivante", "tache suivante", "next task"))
+                if (nextNode != null && !isForbidden(getNodeText(nextNode))) {
+                    val key = "6_next"
+                    if (canClick(key, now)) {
+                        lastActionTime = now
+                        markClick(key, now)
+                        clickNode(nextNode, "6/6 Tâche suivante")
+                        publishLog("Étape 6/6 : clic 'Tâche suivante' -> 1/6.")
+                        goToStep(Step.SELECT_TASK)
+                    }
+                } else if (hasNode(root, listOf("commencer", "start"))) {
                     goToStep(Step.CLICK_START)
-                } else if (findInstagramFollowTaskNode(root) != null || (now - stepEnteredAt) > 5000L) {
-                    resetTaskState()
+                } else if (findInstagramTaskNode(root) != null || (now - stepEnteredAt) > 4500L) {
                     goToStep(Step.SELECT_TASK)
                 } else {
                     logWaiting(now, "Étape 6/6 : attente de 'Tâche suivante'...")
@@ -685,13 +574,13 @@ class PrSocialAccessibilityService : AccessibilityService() {
         lastClickedAt = now
     }
 
-    private fun findInstagramFollowTaskNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    private fun findInstagramTaskNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         while (queue.isNotEmpty()) {
             val node = queue.removeFirst()
             val text = getNodeText(node)
-            if (isInstagramFollowTaskText(text)) {
+            if (isInstagramTaskText(text)) {
                 val rect = Rect()
                 node.getBoundsInScreen(rect)
                 if (!rect.isEmpty) {
