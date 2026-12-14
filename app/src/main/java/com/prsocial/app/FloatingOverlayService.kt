@@ -94,7 +94,7 @@ class FloatingOverlayService : Service() {
             y = 180
         }
 
-        val view = inflater.inflate(R.layout.floating, null)
+        val view = inflater.inflate(R.layout.layout_floating_panel, null)
         floatView = view
         statusText = view.findViewById<TextView>(R.id.tvFloatStep)
         pauseButton = view.findViewById<Button>(R.id.btnFloatPause)
