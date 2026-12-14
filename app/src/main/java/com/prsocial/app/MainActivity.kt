@@ -18,6 +18,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import java.io.File
 
 fun openBotPrefs(context: Context): SharedPreferences {
     @Suppress("DEPRECATION")
@@ -27,7 +28,54 @@ fun openBotPrefs(context: Context): SharedPreferences {
     )
 }
 
+fun clearStoredBotData(context: Context, reason: String) {
+    val prefs = openBotPrefs(context)
+    val speedMode = prefs.getString("speed_mode", "Rapide") ?: "Rapide"
+    val dailyLimit = prefs.getInt("daily_limit", 0)
+    val minDelay = prefs.getInt("min_delay_sec", 2)
+    val maxDelay = prefs.getInt("max_delay_sec", 4)
+    val longPause = prefs.getInt("long_pause_every", 40)
+
+    prefs.edit()
+        .putInt("completed_tasks_count", 0)
+        .putLong("bot_session_id", 0L)
+        .putLong("last_exit_at", 0L)
+        .putString("speed_mode", speedMode)
+        .putInt("daily_limit", dailyLimit)
+        .putInt("min_delay_sec", minDelay)
+        .putInt("max_delay_sec", maxDelay)
+        .putInt("long_pause_every", longPause)
+        .commit()
+
+    PrSocialAccessibilityService.completedTasksCount = 0
+
+    try {
+        context.cacheDir?.let { deleteChildren(it) }
+        context.externalCacheDir?.let { deleteChildren(it) }
+    } catch (_: Exception) {
+    }
+
+    BotLogStore.clear("[Données effacées : $reason]")
+}
+
+private fun deleteChildren(dir: File) {
+    val children = dir.listFiles() ?: return
+    for (child in children) {
+        if (child.isDirectory) {
+            deleteChildren(child)
+        }
+        try {
+            child.delete()
+        } catch (_: Exception) {
+        }
+    }
+}
+
 class MainActivity : AppCompatActivity() {
+
+    companion object {
+        const val AWAY_CLEAR_MS = 10 * 60 * 1000L
+    }
 
     private lateinit var btnStartBot: Button
     private lateinit var btnStopBot: Button
@@ -66,6 +114,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        checkAutoClearAfterAway()
         bindViews()
         loadSavedSettings()
         setupListeners()
@@ -75,6 +124,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        checkAutoClearAfterAway()
+        loadSavedSettings()
         if (!receiverRegistered) {
             val filter = IntentFilter(PrSocialAccessibilityService.ACTION_LOG)
             ContextCompat.registerReceiver(
@@ -91,12 +142,23 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        openBotPrefs(this).edit()
+            .putLong("last_exit_at", System.currentTimeMillis())
+            .commit()
         if (receiverRegistered) {
             try {
                 unregisterReceiver(logReceiver)
             } catch (_: Exception) {
             }
             receiverRegistered = false
+        }
+    }
+
+    private fun checkAutoClearAfterAway() {
+        val prefs = openBotPrefs(this)
+        val lastExit = prefs.getLong("last_exit_at", 0L)
+        if (lastExit > 0L && (System.currentTimeMillis() - lastExit) >= AWAY_CLEAR_MS) {
+            clearStoredBotData(this, "absence >= 10 min")
         }
     }
 
@@ -128,10 +190,10 @@ class MainActivity : AppCompatActivity() {
     private fun loadSavedSettings() {
         val prefs = openBotPrefs(this)
         etDailyLimit.setText(prefs.getInt("daily_limit", 0).toString())
-        etMinDelay.setText(prefs.getInt("min_delay_sec", 3).toString())
-        etMaxDelay.setText(prefs.getInt("max_delay_sec", 6).toString())
+        etMinDelay.setText(prefs.getInt("min_delay_sec", 2).toString())
+        etMaxDelay.setText(prefs.getInt("max_delay_sec", 4).toString())
         etLongPauseEvery.setText(prefs.getInt("long_pause_every", 40).toString())
-        val speed = prefs.getString("speed_mode", "Normal") ?: "Normal"
+        val speed = prefs.getString("speed_mode", "Rapide") ?: "Rapide"
         highlightSpeedButton(speed)
     }
 
@@ -157,8 +219,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveSettings() {
         val dailyLimit = etDailyLimit.text.toString().trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
-        val minDelay = etMinDelay.text.toString().trim().toIntOrNull()?.coerceAtLeast(1) ?: 3
-        val maxDelay = etMaxDelay.text.toString().trim().toIntOrNull()?.coerceAtLeast(minDelay) ?: 6
+        val minDelay = etMinDelay.text.toString().trim().toIntOrNull()?.coerceAtLeast(1) ?: 2
+        val maxDelay = etMaxDelay.text.toString().trim().toIntOrNull()?.coerceAtLeast(minDelay) ?: 4
         val longPause = etLongPauseEvery.text.toString().trim().toIntOrNull()?.coerceAtLeast(0) ?: 40
 
         etDailyLimit.setText(dailyLimit.toString())
@@ -200,6 +262,7 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("bot_running", true)
             .putBoolean("bot_paused", false)
             .putLong("bot_session_id", nextSession)
+            .putLong("last_exit_at", 0L)
         if (resetCounter) {
             editor.putInt("completed_tasks_count", 0)
             PrSocialAccessibilityService.completedTasksCount = 0
@@ -221,7 +284,7 @@ class MainActivity : AppCompatActivity() {
 
         startService(Intent(this, FloatingOverlayService::class.java))
         refreshAccessibilityStatus()
-        appendLog("Robot démarré (session #$nextSession, IG Abonnements + J'aime).")
+        appendLog("Robot démarré (session #$nextSession, Abonnements IG uniquement).")
     }
 
     private fun stopBotSession(clearLogs: Boolean = false) {
@@ -237,11 +300,9 @@ class MainActivity : AppCompatActivity() {
         stopService(Intent(this, FloatingOverlayService::class.java))
 
         if (clearLogs) {
-            prefs.edit().putInt("completed_tasks_count", 0).commit()
-            PrSocialAccessibilityService.completedTasksCount = 0
-            BotLogStore.clear("[Journal réinitialisé]")
+            clearStoredBotData(this, "réinitialisation manuelle")
             renderLogs()
-            Toast.makeText(this, "Robot réinitialisé", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Robot et données réinitialisés", Toast.LENGTH_SHORT).show()
         } else {
             appendLog("Robot arrêté proprement.")
         }
