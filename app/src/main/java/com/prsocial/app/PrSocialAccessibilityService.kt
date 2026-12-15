@@ -17,7 +17,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
         const val ACTION_LOG = "com.prsocial.app.ACTION_BOT_LOG"
         const val EXTRA_LOG_MSG = "extra_log_msg"
         const val CHROME_PACKAGE = "com.android.chrome"
-        private const val ULTRA_PRO_PRE_VERIFY_WAIT_MS = 2000L
 
         @Volatile
         var isRunning: Boolean = false
@@ -53,15 +52,11 @@ class PrSocialAccessibilityService : AccessibilityService() {
     private var lastClickedAt = 0L
 
     private var isCurrentTaskLike = false
-    private var startClicked = false
-    private var startClickedAt = 0L
     private var igLinkOpened = false
-    private var igLinkClickedAt = 0L
     private var igFollowDone = false
     private var igFollowAt = 0L
     private var returnedFromIg = false
 
-    private var verifyReadyAt = 0L
     private var verifySent = false
     private var verifySentAt = 0L
 
@@ -136,12 +131,12 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     publishLog("Boucle active (${currentStep.label})...")
                 }
                 try {
-                    runSyncedSteps(null)
+                    runScreenDrivenSteps(null)
                 } catch (e: Exception) {
                     publishLog("Erreur boucle : ${e.message ?: "inconnue"}")
                 }
             }
-            handler.postDelayed(this, 600L)
+            handler.postDelayed(this, 500L)
         }
     }
 
@@ -150,23 +145,16 @@ class PrSocialAccessibilityService : AccessibilityService() {
         if (currentStep != next) {
             currentStep = next
             stepEnteredAt = now
-            if (next != Step.CLICK_VERIFY) {
-                verifyReadyAt = 0L
-            }
             updateFloat(next.label, -1, -1, false)
         }
     }
 
     private fun resetTaskState() {
         isCurrentTaskLike = false
-        startClicked = false
-        startClickedAt = 0L
         igLinkOpened = false
-        igLinkClickedAt = 0L
         igFollowDone = false
         igFollowAt = 0L
         returnedFromIg = false
-        verifyReadyAt = 0L
         verifySent = false
         verifySentAt = 0L
         lastClickedKey = ""
@@ -181,7 +169,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         if (lastClickedKey.isNotEmpty()) {
             skippedTaskKeys.add("${lastClickedKey}_$reason")
         }
-        publishLog("Tâche ignorée ($reason) -> retour 1/6 Tâche IG.")
+        publishLog("Tâche ignorée ($reason) -> retour recherche tâche IG.")
         resetTaskState()
         setStep(Step.SELECT_TASK)
     }
@@ -217,7 +205,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             lastHeartbeatLogTime = 0L
             skippedTaskKeys.clear()
             resetTaskState()
-            publishLog("Session #$sessionId démarrée (1/6 Tâche IG).")
+            publishLog("Session #$sessionId démarrée (piloté par l'écran).")
             updateFloat(if (isPaused) "IG Bot · En pause" else currentStep.label, -1, -1, false)
             return
         }
@@ -244,7 +232,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         syncSessionState()
         publishLog("Service prêt.")
         handler.removeCallbacks(loopRunnable)
-        handler.postDelayed(loopRunnable, 600L)
+        handler.postDelayed(loopRunnable, 500L)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -267,7 +255,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
     private fun isStrictVerifyText(lower: String): Boolean {
         if (lower.isEmpty() || isForbidden(lower) || isUnavailableText(lower)) return false
         if (lower.contains("lien")) return false
-        return lower == "vérifier" ||
+        return lower.contains("vérifier mon abonnement") ||
+            lower.contains("verifier mon abonnement") ||
+            lower == "vérifier" ||
             lower == "verifier" ||
             lower == "verify" ||
             lower.startsWith("vérifier ") ||
@@ -381,7 +371,25 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
         return if (bestNode != null) Pair(bestLabel, bestNode) else null
     }
-        private fun runSyncedSteps(event: AccessibilityEvent?) {
+        private fun detectScreenStep(
+        isOnInstagram: Boolean,
+        hasNext: Boolean,
+        hasVerify: Boolean,
+        hasIgLink: Boolean,
+        hasStart: Boolean,
+        hasTask: Boolean
+    ): Step {
+        if (isOnInstagram) return Step.FOLLOW_AND_BACK
+        if (hasNext) return Step.CLICK_NEXT_TASK
+        // On ne passe à Vérifier que si "Vérifier mon abonnement / Vérifier" est visible ET que le lien IG a été ouvert ou qu'on est revenu d'IG
+        if (hasVerify && (igLinkOpened || returnedFromIg || igFollowDone)) return Step.CLICK_VERIFY
+        if (hasIgLink && !igLinkOpened) return Step.CLICK_IG_LINK
+        if (hasStart) return Step.CLICK_START
+        if (hasTask) return Step.SELECT_TASK
+        return Step.SELECT_TASK
+    }
+
+    private fun runScreenDrivenSteps(event: AccessibilityEvent?) {
         if (!isRunning || isPaused) {
             if (isRunning && isPaused) {
                 updateFloat("IG Bot · En pause", -1, -1, false)
@@ -438,9 +446,28 @@ class PrSocialAccessibilityService : AccessibilityService() {
         val allTexts = collectAllTexts(root)
         val screenText = allTexts.joinToString(" ").lowercase()
 
-        // Passage automatique en 4/6 uniquement quand Instagram est réellement au premier plan après le lien IG
-        if (isOnInstagram && igLinkOpened && currentStep != Step.FOLLOW_AND_BACK) {
-            setStep(Step.FOLLOW_AND_BACK)
+        val nextMatch = if (isOnChrome) findBestClickableButton(root, Step.CLICK_NEXT_TASK) else null
+        val verifyMatch = if (isOnChrome) findBestClickableButton(root, Step.CLICK_VERIFY) else null
+        val linkMatch = if (isOnChrome) findBestClickableButton(root, Step.CLICK_IG_LINK) else null
+        val startMatch = if (isOnChrome) findBestClickableButton(root, Step.CLICK_START) else null
+        val taskMatch = if (isOnChrome) findBestClickableButton(root, Step.SELECT_TASK) else null
+
+        val observedStep = detectScreenStep(
+            isOnInstagram = isOnInstagram,
+            hasNext = nextMatch != null,
+            hasVerify = verifyMatch != null,
+            hasIgLink = linkMatch != null,
+            hasStart = startMatch != null,
+            hasTask = taskMatch != null
+        )
+
+        if (observedStep != currentStep) {
+            if (observedStep == Step.SELECT_TASK && !igLinkOpened && !verifySent) {
+                resetTaskState()
+            }
+            setStep(observedStep)
+        } else {
+            updateFloat(currentStep.label, -1, -1, false)
         }
 
         if (isOnChrome && (currentStep == Step.CLICK_START || currentStep == Step.CLICK_IG_LINK) && isUnavailableText(screenText)) {
@@ -448,35 +475,14 @@ class PrSocialAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (
-            speedMode == "Ultra Pro" &&
-            currentStep == Step.CLICK_VERIFY &&
-            isOnChrome &&
-            !verifySent
-        ) {
-            if (verifyReadyAt == 0L) {
-                verifyReadyAt = now
-                updateFloat("5/6 Ultra Pro 2s...", -1, -1, false)
-                return
-            }
-            val waited = now - verifyReadyAt
-            if (waited < ULTRA_PRO_PRE_VERIFY_WAIT_MS) {
-                val sec = ((ULTRA_PRO_PRE_VERIFY_WAIT_MS - waited + 999L) / 1000L).coerceAtLeast(1L)
-                updateFloat("5/6 Vérif dans ${sec}s...", -1, -1, false)
-                return
-            }
-        }
-
         val delayMs = getStepDelayMs(speedMode, minDelaySec, maxDelaySec)
         if (lastActionTime > 0L && (now - lastActionTime) < delayMs) return
 
         when (currentStep) {
-            // 1/6 : Clique uniquement sur une tâche IG visible ; reste sur 1/6 tant que l'écran n'a pas changé
             Step.SELECT_TASK -> {
                 if (!isOnChrome) return
-                val match = findBestClickableButton(root, Step.SELECT_TASK)
-                if (match != null) {
-                    val (label, btnNode) = match
+                if (taskMatch != null) {
+                    val (label, btnNode) = taskMatch
                     val candidateKey = "1_task_${label.lowercase()}"
                     if (skippedTaskKeys.any { it.startsWith(candidateKey) }) {
                         updateFloat("1/6 Tâche IG ignorée", -1, -1, false)
@@ -491,7 +497,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         isCurrentTaskLike = likeKeywords.any { label.lowercase().contains(it) }
                         clickRealButton(label, btnNode, Step.SELECT_TASK, if (isCurrentTaskLike) "1/6 Like IG" else "1/6 Tâche IG")
                         publishLog("1/6 : tâche IG '$label' cliquée.")
-                        setStep(Step.CLICK_START)
                     }
                 } else {
                     updateFloat("1/6 Aucune tâche IG", -1, -1, false)
@@ -499,85 +504,50 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 }
             }
 
-            // 2/6 : Clique sur Commencer ; ne passe à 3/6 que si Commencer n'est plus là ou si le lien IG est visible
             Step.CLICK_START -> {
                 if (!isOnChrome) return
-                val startMatch = findBestClickableButton(root, Step.CLICK_START)
-                val linkMatch = findBestClickableButton(root, Step.CLICK_IG_LINK)
-
-                if (linkMatch != null) {
-                    setStep(Step.CLICK_IG_LINK)
-                    return
-                }
-
                 if (startMatch != null) {
                     val (label, btnNode) = startMatch
                     if (likeKeywords.any { screenText.contains(it) }) {
                         isCurrentTaskLike = true
                     }
-                    if (!startClicked || (now - startClickedAt) > 2500L) {
-                        val key = "2_start_${now / 2000L}"
-                        if (canClick(key, now)) {
-                            lastActionTime = now
-                            markClick(key, now)
-                            startClicked = true
-                            startClickedAt = now
-                            clickRealButton(label, btnNode, Step.CLICK_START, "2/6 Commencer")
-                            publishLog("2/6 : '$label' cliqué.")
-                        }
-                    } else {
-                        updateFloat("2/6 Chargement...", -1, -1, false)
+                    val key = "2_start_${now / 2000L}"
+                    if (canClick(key, now)) {
+                        lastActionTime = now
+                        markClick(key, now)
+                        clickRealButton(label, btnNode, Step.CLICK_START, "2/6 Commencer")
+                        publishLog("2/6 : '$label' cliqué.")
                     }
-                } else if (startClicked) {
-                    // Commencer a disparu après le clic : on passe à 3/6 Lien Insta
-                    setStep(Step.CLICK_IG_LINK)
-                } else if ((now - stepEnteredAt) > 3500L) {
+                } else if ((now - stepEnteredAt) > 3000L) {
                     markCurrentTaskSkipped("pas de Commencer")
-                } else {
-                    updateFloat("2/6 Attente Commencer", -1, -1, false)
                 }
             }
 
-            // 3/6 : Clique sur le lien vers Instagram ; reste en 3/6 tant qu'Instagram ne s'ouvre pas
             Step.CLICK_IG_LINK -> {
                 if (!isOnChrome) return
-                val linkMatch = findBestClickableButton(root, Step.CLICK_IG_LINK)
                 if (linkMatch != null) {
                     val (label, btnNode) = linkMatch
-                    if (!igLinkOpened || (now - igLinkClickedAt) > 3000L) {
-                        val key = "3_ig_link_${now / 2000L}"
-                        if (canClick(key, now)) {
-                            lastActionTime = now
-                            markClick(key, now)
-                            igLinkOpened = true
-                            igLinkClickedAt = now
-                            igFollowDone = false
-                            igFollowAt = 0L
-                            returnedFromIg = false
-                            clickRealButton(label, btnNode, Step.CLICK_IG_LINK, "3/6 Lien Insta")
-                            publishLog("3/6 : lien vers Instagram cliqué ('$label').")
-                        }
-                    } else {
-                        updateFloat("3/6 Ouverture IG...", -1, -1, false)
+                    val key = "3_ig_link_${now / 2000L}"
+                    if (canClick(key, now)) {
+                        lastActionTime = now
+                        markClick(key, now)
+                        igLinkOpened = true
+                        igFollowDone = false
+                        igFollowAt = 0L
+                        returnedFromIg = false
+                        clickRealButton(label, btnNode, Step.CLICK_IG_LINK, "3/6 Lien Insta")
+                        publishLog("3/6 : lien vers Instagram cliqué ('$label').")
                     }
-                } else if (igLinkOpened && (now - igLinkClickedAt) > 5000L) {
-                    markCurrentTaskSkipped("lien IG sans ouverture")
-                } else if (!igLinkOpened && (now - stepEnteredAt) > 4000L) {
+                } else if ((now - stepEnteredAt) > 3500L) {
                     markCurrentTaskSkipped("lien IG absent")
-                } else {
-                    updateFloat("3/6 Recherche lien IG...", -1, -1, false)
                 }
             }
 
-            // 4/6 : Dans Instagram, clique sur Suivre/Follow puis revient sur Chrome
             Step.FOLLOW_AND_BACK -> {
                 if (!isOnInstagram) {
-                    if (isOnChrome && igLinkOpened && (now - stepEnteredAt) > 6000L) {
-                        publishLog("4/6 : pas d'ouverture IG détectée -> retour 3/6.")
-                        igLinkOpened = false
-                        setStep(Step.CLICK_IG_LINK)
-                    } else {
-                        updateFloat("4/6 Ouverture IG...", -1, -1, false)
+                    if ((now - stepEnteredAt) > 6500L) {
+                        publishLog("4/6 : Instagram non ouvert -> retour 1/6.")
+                        markCurrentTaskSkipped("IG non ouvert")
                     }
                     return
                 }
@@ -607,9 +577,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         updateFloat("4/6 Retour Chrome", -1, -1, false)
                         publishLog("4/6 : retour vers Chrome.")
                         bringChromeToFront()
-                        setStep(Step.CLICK_VERIFY)
-                    } else {
-                        updateFloat("4/6 Suivre IG...", -1, -1, false)
                     }
                     return
                 }
@@ -620,69 +587,50 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     updateFloat("4/6 Retour Chrome", -1, -1, false)
                     publishLog("4/6 : retour vers Chrome après Follow.")
                     bringChromeToFront()
-                    setStep(Step.CLICK_VERIFY)
                 }
             }
 
-            // 5/6 : Clique sur le bouton Vérifier uniquement après lien IG + Follow/retour
             Step.CLICK_VERIFY -> {
                 if (!isOnChrome) return
-                if (!igLinkOpened) {
-                    setStep(Step.CLICK_IG_LINK)
-                    return
-                }
                 if (verifySent) {
-                    val nextMatch = findBestClickableButton(root, Step.CLICK_NEXT_TASK)
-                    val verifyMatch = findBestClickableButton(root, Step.CLICK_VERIFY)
                     if (nextMatch != null) {
                         setStep(Step.CLICK_NEXT_TASK)
                         return
                     }
-                    if (verifyMatch == null && (now - verifySentAt) > 1500L) {
+                    if (verifyMatch == null && (now - verifySentAt) > 1200L) {
                         completedTasksCount++
                         prefs.edit().putInt("completed_tasks_count", completedTasksCount).commit()
-                        publishLog("5/6 : tâche validée (#$completedTasksCount).")
+                        publishLog("5/6 : vérification validée (#$completedTasksCount).")
                         resetTaskState()
                         setStep(Step.SELECT_TASK)
                         return
                     }
-                    if ((now - verifySentAt) > 5000L) {
+                    if ((now - verifySentAt) > 4500L) {
                         verifySent = false
-                        verifyReadyAt = now
                     } else {
                         updateFloat("5/6 Vérification...", -1, -1, false)
                         return
                     }
                 }
 
-                val match = findBestClickableButton(root, Step.CLICK_VERIFY)
-                if (match != null) {
-                    val (label, btnNode) = match
+                if (verifyMatch != null) {
+                    val (label, btnNode) = verifyMatch
                     val key = "5_verify_${now / 2000L}"
                     if (canClick(key, now)) {
                         lastActionTime = now
                         verifySent = true
                         verifySentAt = now
-                        verifyReadyAt = 0L
                         markClick(key, now)
                         clickRealButton(label, btnNode, Step.CLICK_VERIFY, "5/6 $label")
                         publishLog("5/6 : bouton '$label' cliqué.")
                     }
-                } else if ((now - stepEnteredAt) > 6500L) {
-                    publishLog("5/6 : 'Vérifier' absent -> retour 1/6.")
-                    resetTaskState()
-                    setStep(Step.SELECT_TASK)
-                } else {
-                    updateFloat("5/6 Attente Vérifier", -1, -1, false)
                 }
             }
 
-            // 6/6 : Clique sur Tâche suivante puis revient à 1/6
             Step.CLICK_NEXT_TASK -> {
                 if (!isOnChrome) return
-                val match = findBestClickableButton(root, Step.CLICK_NEXT_TASK)
-                if (match != null) {
-                    val (label, btnNode) = match
+                if (nextMatch != null) {
+                    val (label, btnNode) = nextMatch
                     val key = "6_next_${now / 2000L}"
                     if (canClick(key, now)) {
                         lastActionTime = now
@@ -694,11 +642,6 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         resetTaskState()
                         setStep(Step.SELECT_TASK)
                     }
-                } else if ((now - stepEnteredAt) > 5500L) {
-                    resetTaskState()
-                    setStep(Step.SELECT_TASK)
-                } else {
-                    updateFloat("6/6 Tâche suivante...", -1, -1, false)
                 }
             }
         }
