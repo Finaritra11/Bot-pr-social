@@ -3,6 +3,7 @@ package com.prsocial.app
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Handler
@@ -10,26 +11,11 @@ import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
-/**
- * Service d'accessibilité piloté par l'écran.
- *
- * Cycle par tâche (strict, ordre imposé) :
- *   1. SELECT_TASK       → ligne/bouton de tâche Instagram
- *   2. CLICK_START       → bouton Commencer (jamais de compte à rebours)
- *   3. CLICK_IG_LINK     → lien ouvrant Instagram
- *   4. FOLLOW_AND_BACK   → Follow/Like dans Instagram, puis retour Chrome
- *   5. CLICK_VERIFY      → Vérifier mon abonnement / Verify
- *   6. CLICK_NEXT_TASK   → Tâche suivante / Next task
- *
- * Chaque étape possède une whitelist + blacklist stricte : un mauvais
- * bouton ("le lien ne fonctionne pas", "annuler", compte à rebours…)
- * ne peut JAMAIS être cliqué.
- */
 class PrSocialAccessibilityService : AccessibilityService() {
 
-    // ─────────────────────────────────────────────────────────────
-    // Companion / état global
-    // ─────────────────────────────────────────────────────────────
+    // ═════════════════════════════════════════════════════════════
+    // 1. COMPANION / ÉTAT GLOBAL
+    // ═════════════════════════════════════════════════════════════
     companion object {
         const val PREFS_NAME = "prsocial_bot_prefs"
         const val ACTION_LOG = "com.prsocial.app.ACTION_BOT_LOG"
@@ -42,9 +28,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
         @Volatile var instance: PrSocialAccessibilityService? = null
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // Étapes
-    // ─────────────────────────────────────────────────────────────
+    // ═════════════════════════════════════════════════════════════
+    // 2. ÉTAPES
+    // ═════════════════════════════════════════════════════════════
     private enum class Step(val label: String) {
         SELECT_TASK("1/6 Tâche IG"),
         CLICK_START("2/6 Commencer"),
@@ -54,9 +40,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
         CLICK_NEXT_TASK("6/6 Tâche suivante")
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // État de la tâche courante — un seul objet à reset
-    // ─────────────────────────────────────────────────────────────
+    // ═════════════════════════════════════════════════════════════
+    // 3. ÉTAT DE LA TÂCHE COURANTE
+    // ═════════════════════════════════════════════════════════════
     private class TaskState {
         var isLike: Boolean = false
         var igLinkOpened: Boolean = false
@@ -83,9 +69,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     private val task = TaskState()
 
-    // ─────────────────────────────────────────────────────────────
-    // Boucle & timers
-    // ─────────────────────────────────────────────────────────────
+    // ═════════════════════════════════════════════════════════════
+    // 4. BOUCLE & TIMERS
+    // ═════════════════════════════════════════════════════════════
     private val handler = Handler(Looper.getMainLooper())
     private var activeSessionId: Long = -1L
     private var currentStep = Step.SELECT_TASK
@@ -93,13 +79,11 @@ class PrSocialAccessibilityService : AccessibilityService() {
     private var lastActionTime = 0L
     private var lastWaitingLogTime = 0L
     private var lastHeartbeatLogTime = 0L
-
-    // Cache des tâches déjà ignorées (borné à 50)
     private val skippedKeys = ArrayDeque<String>()
 
-    // ─────────────────────────────────────────────────────────────
-    // Règles textuelles — centralisées
-    // ─────────────────────────────────────────────────────────────
+    // ═════════════════════════════════════════════════════════════
+    // 5. RÈGLES TEXTUELLES
+    // ═════════════════════════════════════════════════════════════
     private object Rules {
         val IG_WORD = Regex("""\big\b""")
         val COUNTDOWN = Regex("""\bdans\s*\d+\s*s?\b""")
@@ -190,10 +174,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
         fun isFollowOrLikeLabel(lower: String): Boolean {
             if (lower in FOLLOW_LABELS) return true
-            val isLike = (lower == "like" || lower == "j'aime" || lower == "j’aime" ||
+            return (lower == "like" || lower == "j'aime" || lower == "j’aime" ||
                 lower == "aimer" || lower == "heart") &&
                 !lower.contains("unlike") && !lower.contains("je n'aime")
-            return isLike
         }
 
         fun isNextTaskText(lower: String): Boolean =
@@ -212,12 +195,12 @@ class PrSocialAccessibilityService : AccessibilityService() {
             if (text.isEmpty() || isForbidden(text) || isUnavailable(text.lowercase())) return false
             val lower = text.lowercase()
             return when (step) {
-                Step.SELECT_TASK      -> isInstagramTaskText(lower)
-                Step.CLICK_START      -> isStartText(lower)
-                Step.CLICK_IG_LINK    -> isInstagramLinkText(lower)
-                Step.FOLLOW_AND_BACK  -> isFollowOrLikeLabel(lower)
-                Step.CLICK_VERIFY     -> isVerifyText(lower)
-                Step.CLICK_NEXT_TASK  -> isNextTaskText(lower)
+                Step.SELECT_TASK     -> isInstagramTaskText(lower)
+                Step.CLICK_START     -> isStartText(lower)
+                Step.CLICK_IG_LINK   -> isInstagramLinkText(lower)
+                Step.FOLLOW_AND_BACK -> isFollowOrLikeLabel(lower)
+                Step.CLICK_VERIFY    -> isVerifyText(lower)
+                Step.CLICK_NEXT_TASK -> isNextTaskText(lower)
             }
         }
 
@@ -235,9 +218,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // Boucle principale
-    // ─────────────────────────────────────────────────────────────
+    // ═════════════════════════════════════════════════════════════
+    // 6. BOUCLE PRINCIPALE
+    // ═════════════════════════════════════════════════════════════
     private val loopRunnable = object : Runnable {
         override fun run() {
             syncSessionState()
@@ -257,9 +240,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // Lifecycle
-    // ─────────────────────────────────────────────────────────────
+    // ═════════════════════════════════════════════════════════════
+    // 7. LIFECYCLE
+    // ═════════════════════════════════════════════════════════════
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -286,9 +269,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // Sync session / pause / démarrage
-    // ─────────────────────────────────────────────────────────────
+    // ═════════════════════════════════════════════════════════════
+    // 8. SYNC SESSION / PAUSE
+    // ═════════════════════════════════════════════════════════════
     private fun syncSessionState() {
         val prefs = openBotPrefs(this)
         completedTasksCount = prefs.getInt("completed_tasks_count", completedTasksCount)
@@ -298,9 +281,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         val sessionId = prefs.getLong("bot_session_id", 0L)
 
         if (!prefRunning) {
-            if (isRunning || isPaused || lastActionTime != 0L) {
-                stopBot()
-            }
+            if (isRunning || isPaused || lastActionTime != 0L) stopBot()
             return
         }
 
@@ -309,9 +290,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (prefPaused != isPaused) {
-            togglePause(prefPaused)
-        }
+        if (prefPaused != isPaused) togglePause(prefPaused)
     }
 
     private fun stopBot() {
@@ -349,288 +328,283 @@ class PrSocialAccessibilityService : AccessibilityService() {
             publishLog("Bot repris (${currentStep.label}).")
         }
     }
-
-    // ─────────────────────────────────────────────────────────────
-    // Boucle "screen-driven"
-    // ─────────────────────────────────────────────────────────────
-    private fun runScreenDrivenSteps() {
-        if (!isRunning || isPaused) {
-            if (isRunning && isPaused) updateFloat("IG Bot · En pause", -1, -1, false)
-            return
-        }
-
-        val prefs = openBotPrefs(this)
-        completedTasksCount = prefs.getInt("completed_tasks_count", completedTasksCount)
-
-        val limits = Limits(
-            daily     = prefs.getInt("daily_limit", 0),
-            minDelay  = prefs.getInt("min_delay_sec", 2).coerceAtLeast(1),
-            maxDelay  = prefs.getInt("max_delay_sec", 4),
-            longEvery = prefs.getInt("long_pause_every", 40),
-            speedMode = prefs.getString("speed_mode", "Normal") ?: "Normal"
-        )
-
-        if (limits.daily > 0 && completedTasksCount >= limits.daily) {
-            isRunning = false
-            prefs.edit().putBoolean("bot_running", false).commit()
-            publishLog("Limite journalière atteinte (${limits.daily}).")
-            updateFloat("Limite atteinte", -1, -1, false)
-            return
-        }
-
-        if (limits.longEvery > 0 && completedTasksCount > 0 &&
-            completedTasksCount % limits.longEvery == 0) {
-            triggerLongPause(limits.longEvery)
-            return
-        }
-
-        val root = findBestRootWindow() ?: return
-        val pkg = (root.packageName?.toString() ?: "").lowercase()
-        val onIg = pkg.contains("instagram")
-        val onChrome = pkg.contains("chrome")
-
-        if (!onChrome && !onIg) {
-            updateFloat("Attente Chrome / IG…", -1, -1, false)
-            logWaiting(System.currentTimeMillis(), "En veille : hors Chrome et Instagram ($pkg).")
-            return
-        }
-
-        val now = System.currentTimeMillis()
-        val snapshot = ScreenSnapshot.capture(root, onChrome, onIg)
-        val observed = snapshot.detectStep(task, currentStep)
-
-        if (observed != currentStep) {
-            if (observed == Step.SELECT_TASK && !task.igLinkOpened && !task.verifySent) {
-                task.reset()
-            }
-            setStep(observed)
-        } else {
-            updateFloat(currentStep.label, -1, -1, false)
-        }
-
-        if (onChrome && (currentStep == Step.CLICK_START || currentStep == Step.CLICK_IG_LINK)
-            && Rules.isUnavailable(snapshot.joinedText)) {
-            skipCurrentTask("tâche indisponible")
-            return
-        }
-
-        val delayMs = Rules.delayMsFor(limits.speedMode, limits.minDelay, limits.maxDelay)
-        if (lastActionTime > 0L && (now - lastActionTime) < delayMs) return
-
-        when (currentStep) {
-            Step.SELECT_TASK      -> handleSelectTask(snapshot, now)
-            Step.CLICK_START      -> handleStart(snapshot, now)
-            Step.CLICK_IG_LINK    -> handleIgLink(snapshot, now)
-            Step.FOLLOW_AND_BACK  -> handleFollow(snapshot, now, prefs)
-            Step.CLICK_VERIFY     -> handleVerify(snapshot, now, prefs)
-            Step.CLICK_NEXT_TASK  -> handleNext(snapshot, now, prefs)
-        }
+    // ═════════════════════════════════════════════════════════════
+// 9. BOUCLE SCREEN-DRIVEN
+// ═════════════════════════════════════════════════════════════
+private fun runScreenDrivenSteps() {
+    if (!isRunning || isPaused) {
+        if (isRunning && isPaused) updateFloat("IG Bot · En pause", -1, -1, false)
+        return
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // Handlers d'étapes
-    // ─────────────────────────────────────────────────────────────
-    private fun handleSelectTask(s: ScreenSnapshot, now: Long) {
-        if (!s.onChrome) return
-        val match = s.taskMatch
-        if (match == null) {
-            updateFloat("1/6 Aucune tâche IG", -1, -1, false)
-            logWaiting(now, "1/6 : aucune tâche Instagram visible -> aucun clic.")
-            return
+    val prefs = openBotPrefs(this)
+    completedTasksCount = prefs.getInt("completed_tasks_count", completedTasksCount)
+
+    val limits = Limits(
+        daily     = prefs.getInt("daily_limit", 0),
+        minDelay  = prefs.getInt("min_delay_sec", 2).coerceAtLeast(1),
+        maxDelay  = prefs.getInt("max_delay_sec", 4),
+        longEvery = prefs.getInt("long_pause_every", 40),
+        speedMode = prefs.getString("speed_mode", "Normal") ?: "Normal"
+    )
+
+    if (limits.daily > 0 && completedTasksCount >= limits.daily) {
+        isRunning = false
+        prefs.edit().putBoolean("bot_running", false).commit()
+        publishLog("Limite journalière atteinte (${limits.daily}).")
+        updateFloat("Limite atteinte", -1, -1, false)
+        return
+    }
+
+    if (limits.longEvery > 0 && completedTasksCount > 0 &&
+        completedTasksCount % limits.longEvery == 0) {
+        triggerLongPause(limits.longEvery)
+        return
+    }
+
+    val root = findBestRootWindow() ?: return
+    val pkg = (root.packageName?.toString() ?: "").lowercase()
+    val onIg = pkg.contains("instagram")
+    val onChrome = pkg.contains("chrome")
+
+    if (!onChrome && !onIg) {
+        updateFloat("Attente Chrome / IG…", -1, -1, false)
+        logWaiting(System.currentTimeMillis(), "En veille : hors Chrome et Instagram ($pkg).")
+        return
+    }
+
+    val now = System.currentTimeMillis()
+    val snapshot = ScreenSnapshot.capture(root, onChrome, onIg)
+    val observed = snapshot.detectStep(task)
+
+    if (observed != currentStep) {
+        if (observed == Step.SELECT_TASK && !task.igLinkOpened && !task.verifySent) {
+            task.reset()
         }
+        setStep(observed)
+    } else {
+        updateFloat(currentStep.label, -1, -1, false)
+    }
+
+    if (onChrome && (currentStep == Step.CLICK_START || currentStep == Step.CLICK_IG_LINK)
+        && Rules.isUnavailable(snapshot.joinedText)) {
+        skipCurrentTask("tâche indisponible")
+        return
+    }
+
+    val delayMs = Rules.delayMsFor(limits.speedMode, limits.minDelay, limits.maxDelay)
+    if (lastActionTime > 0L && (now - lastActionTime) < delayMs) return
+
+    when (currentStep) {
+        Step.SELECT_TASK     -> handleSelectTask(snapshot, now)
+        Step.CLICK_START     -> handleStart(snapshot, now)
+        Step.CLICK_IG_LINK   -> handleIgLink(snapshot, now)
+        Step.FOLLOW_AND_BACK -> handleFollow(snapshot, now)
+        Step.CLICK_VERIFY    -> handleVerify(snapshot, now, prefs)
+        Step.CLICK_NEXT_TASK -> handleNext(snapshot, now, prefs)
+    }
+}
+
+// ═════════════════════════════════════════════════════════════
+// 10. HANDLERS DES 6 ÉTAPES
+// ═════════════════════════════════════════════════════════════
+private fun handleSelectTask(s: ScreenSnapshot, now: Long) {
+    if (!s.onChrome) return
+    val match = s.taskMatch
+    if (match == null) {
+        updateFloat("1/6 Aucune tâche IG", -1, -1, false)
+        logWaiting(now, "1/6 : aucune tâche Instagram visible -> aucun clic.")
+        return
+    }
+    val (label, node) = match
+    val candidateKey = "1_task_${label.lowercase()}"
+    if (isTaskSkipped(candidateKey)) {
+        updateFloat("1/6 Tâche IG ignorée", -1, -1, false)
+        return
+    }
+    val key = "${candidateKey}_${now / 2_000L}"
+    if (!canClick(key, now)) return
+
+    lastActionTime = now
+    markClick(key, now)
+    task.reset()
+    task.lastClickedKey = candidateKey
+    task.isLike = Rules.LIKE_KEYWORDS.any { label.lowercase().contains(it) }
+
+    val floatLabel = if (task.isLike) "1/6 Like IG" else "1/6 Tâche IG"
+    clickRealButton(label, node, Step.SELECT_TASK, floatLabel)
+    publishLog("1/6 : tâche IG '$label' cliquée.")
+}
+
+private fun handleStart(s: ScreenSnapshot, now: Long) {
+    if (!s.onChrome) return
+    val match = s.startMatch
+    if (match != null) {
         val (label, node) = match
-        val candidateKey = "1_task_${label.lowercase()}"
-        if (isTaskSkipped(candidateKey)) {
-            updateFloat("1/6 Tâche IG ignorée", -1, -1, false)
-            return
+        if (Rules.LIKE_KEYWORDS.any { s.joinedText.contains(it) }) {
+            task.isLike = true
         }
-        val key = "${candidateKey}_${now / 2_000L}"
-        if (!canClick(key, now)) return
+        val key = "2_start_${now / 2_000L}"
+        if (canClick(key, now)) {
+            lastActionTime = now
+            markClick(key, now)
+            clickRealButton(label, node, Step.CLICK_START, "2/6 Commencer")
+            publishLog("2/6 : '$label' cliqué.")
+        }
+        return
+    }
+    if ((now - stepEnteredAt) > 3_000L) skipCurrentTask("pas de Commencer")
+}
 
-        lastActionTime = now
-        markClick(key, now)
-        task.reset()
-        task.lastClickedKey = candidateKey
-        task.isLike = Rules.LIKE_KEYWORDS.any { label.lowercase().contains(it) }
+private fun handleIgLink(s: ScreenSnapshot, now: Long) {
+    if (!s.onChrome) return
+    val match = s.linkMatch
+    if (match != null) {
+        val (label, node) = match
+        val key = "3_ig_link_${now / 2_000L}"
+        if (canClick(key, now)) {
+            lastActionTime = now
+            markClick(key, now)
+            task.igLinkOpened = true
+            task.igFollowDone = false
+            task.igFollowAt = 0L
+            task.returnedFromIg = false
+            clickRealButton(label, node, Step.CLICK_IG_LINK, "3/6 Lien Insta")
+            publishLog("3/6 : lien vers Instagram cliqué ('$label').")
+        }
+        return
+    }
+    if ((now - stepEnteredAt) > 3_500L) skipCurrentTask("lien IG absent")
+}
 
-        val floatLabel = if (task.isLike) "1/6 Like IG" else "1/6 Tâche IG"
-        clickRealButton(label, node, Step.SELECT_TASK, floatLabel)
-        publishLog("1/6 : tâche IG '$label' cliquée.")
+private fun handleFollow(s: ScreenSnapshot, now: Long) {
+    if (!s.onInstagram) {
+        if ((now - stepEnteredAt) > 6_500L) {
+            publishLog("4/6 : Instagram non ouvert -> retour 1/6.")
+            skipCurrentTask("IG non ouvert")
+        }
+        return
     }
 
-    private fun handleStart(s: ScreenSnapshot, now: Long) {
-        if (!s.onChrome) return
-        val match = s.startMatch
+    if (!task.igFollowDone) {
+        val match = s.followMatch
         if (match != null) {
             val (label, node) = match
-            if (Rules.LIKE_KEYWORDS.any { s.joinedText.contains(it) }) {
-                task.isLike = true
-            }
-            val key = "2_start_${now / 2_000L}"
+            val key = "4_follow_${label.lowercase()}_${now / 2_000L}"
             if (canClick(key, now)) {
                 lastActionTime = now
                 markClick(key, now)
-                clickRealButton(label, node, Step.CLICK_START, "2/6 Commencer")
-                publishLog("2/6 : '$label' cliqué.")
-            }
-            return
-        }
-        if ((now - stepEnteredAt) > 3_000L) skipCurrentTask("pas de Commencer")
-    }
-
-    private fun handleIgLink(s: ScreenSnapshot, now: Long) {
-        if (!s.onChrome) return
-        val match = s.linkMatch
-        if (match != null) {
-            val (label, node) = match
-            val key = "3_ig_link_${now / 2_000L}"
-            if (canClick(key, now)) {
-                lastActionTime = now
-                markClick(key, now)
-                task.igLinkOpened = true
-                task.igFollowDone = false
-                task.igFollowAt = 0L
-                task.returnedFromIg = false
-                clickRealButton(label, node, Step.CLICK_IG_LINK, "3/6 Lien Insta")
-                publishLog("3/6 : lien vers Instagram cliqué ('$label').")
-            }
-            return
-        }
-        if ((now - stepEnteredAt) > 3_500L) skipCurrentTask("lien IG absent")
-    }
-
-        private fun handleFollow(s: ScreenSnapshot, now: Long, prefs: android.content.SharedPreferences) {
-        if (!s.onInstagram) {
-            if ((now - stepEnteredAt) > 6_500L) {
-                publishLog("4/6 : Instagram non ouvert -> retour 1/6.")
-                skipCurrentTask("IG non ouvert")
-            }
-            return
-        }
-
-        if (!task.igFollowDone) {
-            val match = s.followMatch
-            if (match != null) {
-                val (label, node) = match
-                val key = "4_follow_${label.lowercase()}_${now / 2_000L}"
-                if (canClick(key, now)) {
-                    lastActionTime = now
-                    markClick(key, now)
-                    task.igFollowDone = true
-                    task.igFollowAt = now
-                    clickRealButton(label, node, Step.FOLLOW_AND_BACK, "4/6 $label")
-                    publishLog("4/6 : '$label' cliqué dans Instagram.")
-                }
-                return
-            }
-
-            if (Rules.FOLLOWED_LABELS.any { lbl ->
-                    s.texts.any { it.trim().lowercase() == lbl }
-                }) {
                 task.igFollowDone = true
                 task.igFollowAt = now
-                publishLog("4/6 : déjà suivi dans Instagram -> retour Chrome.")
-                return
-            }
-
-            if ((now - stepEnteredAt) > 6_000L) {
-                scheduleReturnToChrome(now, "4/6 : retour vers Chrome (timeout).")
+                clickRealButton(label, node, Step.FOLLOW_AND_BACK, "4/6 $label")
+                publishLog("4/6 : '$label' cliqué dans Instagram.")
             }
             return
         }
 
-        if (!task.returnedFromIg && (now - task.igFollowAt) >= 1_200L) {
-            scheduleReturnToChrome(now, "4/6 : retour vers Chrome après Follow.")
+        if (Rules.FOLLOWED_LABELS.any { lbl ->
+                s.texts.any { it.trim().lowercase() == lbl }
+            }) {
+            task.igFollowDone = true
+            task.igFollowAt = now
+            publishLog("4/6 : déjà suivi dans Instagram -> retour Chrome.")
+            return
+        }
+
+        if ((now - stepEnteredAt) > 6_000L) {
+            scheduleReturnToChrome(now, "4/6 : retour vers Chrome (timeout).")
+        }
+        return
+    }
+
+    if (!task.returnedFromIg && (now - task.igFollowAt) >= 1_200L) {
+        scheduleReturnToChrome(now, "4/6 : retour vers Chrome après Follow.")
+    }
+}
+
+private fun scheduleReturnToChrome(now: Long, logMsg: String) {
+    task.returnedFromIg = true
+    lastActionTime = now
+    updateFloat("4/6 Retour Chrome", -1, -1, false)
+    publishLog(logMsg)
+    bringChromeToFront()
+}
+
+private fun handleVerify(s: ScreenSnapshot, now: Long, prefs: SharedPreferences) {
+    if (!s.onChrome) return
+
+    if (task.verifySent) {
+        if (s.nextMatch != null) { setStep(Step.CLICK_NEXT_TASK); return }
+        if (s.verifyMatch == null && (now - task.verifySentAt) > 1_200L) {
+            completedTasksCount++
+            prefs.edit().putInt("completed_tasks_count", completedTasksCount).commit()
+            publishLog("5/6 : vérification validée (#$completedTasksCount).")
+            task.reset()
+            setStep(Step.SELECT_TASK)
+            return
+        }
+        if ((now - task.verifySentAt) > 4_500L) {
+            task.verifySent = false
+        } else {
+            updateFloat("5/6 Vérification…", -1, -1, false)
+            return
         }
     }
 
-    private fun scheduleReturnToChrome(now: Long, logMsg: String) {
-        task.returnedFromIg = true
-        lastActionTime = now
-        updateFloat("4/6 Retour Chrome", -1, -1, false)
-        publishLog(logMsg)
-        bringChromeToFront()
-    }
+    val match = s.verifyMatch ?: return
+    val (label, node) = match
+    val key = "5_verify_${now / 2_000L}"
+    if (!canClick(key, now)) return
 
-    private fun handleVerify(s: ScreenSnapshot, now: Long, prefs: android.content.SharedPreferences) {
-        if (!s.onChrome) return
+    lastActionTime = now
+    task.verifySent = true
+    task.verifySentAt = now
+    markClick(key, now)
+    clickRealButton(label, node, Step.CLICK_VERIFY, "5/6 $label")
+    publishLog("5/6 : bouton '$label' cliqué.")
+}
 
-        if (task.verifySent) {
-            if (s.nextMatch != null) {
-                setStep(Step.CLICK_NEXT_TASK)
-                return
-            }
-            if (s.verifyMatch == null && (now - task.verifySentAt) > 1_200L) {
-                completedTasksCount++
-                prefs.edit().putInt("completed_tasks_count", completedTasksCount).commit()
-                publishLog("5/6 : vérification validée (#$completedTasksCount).")
-                task.reset()
-                setStep(Step.SELECT_TASK)
-                return
-            }
-            if ((now - task.verifySentAt) > 4_500L) {
-                task.verifySent = false
-            } else {
-                updateFloat("5/6 Vérification…", -1, -1, false)
-                return
-            }
+private fun handleNext(s: ScreenSnapshot, now: Long, prefs: SharedPreferences) {
+    if (!s.onChrome) return
+    val match = s.nextMatch ?: return
+    val (label, node) = match
+    val key = "6_next_${now / 2_000L}"
+    if (!canClick(key, now)) return
+
+    lastActionTime = now
+    markClick(key, now)
+    completedTasksCount++
+    prefs.edit().putInt("completed_tasks_count", completedTasksCount).commit()
+    clickRealButton(label, node, Step.CLICK_NEXT_TASK, "6/6 Tâche suivante")
+    publishLog("6/6 : '$label' cliqué (#$completedTasksCount).")
+    task.reset()
+    setStep(Step.SELECT_TASK)
+}
+
+// ═════════════════════════════════════════════════════════════
+// 11. PAUSE LONGUE
+// ═════════════════════════════════════════════════════════════
+private fun triggerLongPause(every: Int) {
+    val prefs = openBotPrefs(this)
+    prefs.edit().putBoolean("bot_paused", true).commit()
+    isPaused = true
+    publishLog("Pause longue (45s) après $every tâches · Données conservées.")
+    updateFloat("Pause longue 45s", -1, -1, false)
+    handler.postDelayed({
+        val p = openBotPrefs(this)
+        if (p.getBoolean("bot_running", false)) {
+            isRunning = true
+            isPaused = false
+            p.edit().putBoolean("bot_paused", false).commit()
+            publishLog("Reprise de la boucle (${currentStep.label}).")
+            updateFloat(currentStep.label, -1, -1, false)
         }
-
-        val match = s.verifyMatch ?: return
-        val (label, node) = match
-        val key = "5_verify_${now / 2_000L}"
-        if (!canClick(key, now)) return
-
-        lastActionTime = now
-        task.verifySent = true
-        task.verifySentAt = now
-        markClick(key, now)
-        clickRealButton(label, node, Step.CLICK_VERIFY, "5/6 $label")
-        publishLog("5/6 : bouton '$label' cliqué.")
-    }
-
-    private fun handleNext(s: ScreenSnapshot, now: Long, prefs: android.content.SharedPreferences) {
-        if (!s.onChrome) return
-        val match = s.nextMatch ?: return
-        val (label, node) = match
-        val key = "6_next_${now / 2_000L}"
-        if (!canClick(key, now)) return
-
-        lastActionTime = now
-        markClick(key, now)
-        completedTasksCount++
-        prefs.edit().putInt("completed_tasks_count", completedTasksCount).commit()
-        clickRealButton(label, node, Step.CLICK_NEXT_TASK, "6/6 Tâche suivante")
-        publishLog("6/6 : '$label' cliqué (#$completedTasksCount).")
-        task.reset()
-        setStep(Step.SELECT_TASK)
-    }
-
-    // ─────────────────────────────────────────────────────────────
-    // Pause longue
-    // ─────────────────────────────────────────────────────────────
-    private fun triggerLongPause(every: Int) {
-        val prefs = openBotPrefs(this)
-        prefs.edit().putBoolean("bot_paused", true).commit()
-        isPaused = true
-        publishLog("Pause longue (45s) après $every tâches · Données conservées.")
-        updateFloat("Pause longue 45s", -1, -1, false)
-        handler.postDelayed({
-            val p = openBotPrefs(this)
-            if (p.getBoolean("bot_running", false)) {
-                isRunning = true
-                isPaused = false
-                p.edit().putBoolean("bot_paused", false).commit()
-                publishLog("Reprise de la boucle (${currentStep.label}).")
-                updateFloat(currentStep.label, -1, -1, false)
-            }
-        }, 45_000L)
-    }
-
-    // ─────────────────────────────────────────────────────────────
-    // Snapshot d'écran
-    // ─────────────────────────────────────────────────────────────
-    private inner class ScreenSnapshot(
+    }, 45_000L)
+}
+    // ═════════════════════════════════════════════════════════════
+    // 12. SNAPSHOT D'ÉCRAN (classe imbriquée NON-inner → companion OK)
+    // ═════════════════════════════════════════════════════════════
+    private class ScreenSnapshot(
         val root: AccessibilityNodeInfo,
         val onChrome: Boolean,
         val onInstagram: Boolean,
@@ -643,7 +617,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         val verifyMatch: Pair<String, AccessibilityNodeInfo>?,
         val nextMatch: Pair<String, AccessibilityNodeInfo>?
     ) {
-        fun detectStep(task: TaskState, current: Step): Step {
+        fun detectStep(task: TaskState): Step {
             if (onInstagram) return Step.FOLLOW_AND_BACK
             if (nextMatch != null) return Step.CLICK_NEXT_TASK
             if (verifyMatch != null && (task.igLinkOpened || task.returnedFromIg || task.igFollowDone))
@@ -655,17 +629,21 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
 
         companion object {
-            fun capture(root: AccessibilityNodeInfo, onChrome: Boolean, onIg: Boolean): ScreenSnapshot {
-                val texts = collectAllTexts(root)
-                val joined = texts.joinToString(" ").lowercase()
+            fun capture(
+                root: AccessibilityNodeInfo,
+                onChrome: Boolean,
+                onIg: Boolean
+            ): ScreenSnapshot {
                 val svc = instance ?: error("Service non initialisé")
+                val texts = svc.collectAllTexts(root)
+                val joined = texts.joinToString(" ").lowercase()
                 val taskM   = if (onChrome) svc.findBestClickableButton(root, Step.SELECT_TASK) else null
                 val startM  = if (onChrome) svc.findBestClickableButton(root, Step.CLICK_START) else null
                 val linkM   = if (onChrome) svc.findBestClickableButton(root, Step.CLICK_IG_LINK) else null
                 val verifyM = if (onChrome) svc.findBestClickableButton(root, Step.CLICK_VERIFY) else null
                 val nextM   = if (onChrome) svc.findBestClickableButton(root, Step.CLICK_NEXT_TASK) else null
                 val followM = if (onIg)     svc.findBestClickableButton(root, Step.FOLLOW_AND_BACK) else null
-                return svc.ScreenSnapshot(
+                return ScreenSnapshot(
                     root, onChrome, onIg, texts, joined,
                     taskM, startM, linkM, followM, verifyM, nextM
                 )
@@ -673,9 +651,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // Recherche du meilleur bouton cliquable
-    // ─────────────────────────────────────────────────────────────
+    // ═════════════════════════════════════════════════════════════
+    // 13. RECHERCHE DU MEILLEUR BOUTON
+    // ═════════════════════════════════════════════════════════════
     private fun findBestClickableButton(
         root: AccessibilityNodeInfo,
         step: Step
@@ -750,9 +728,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
         return false
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // Click réel (accessibility + gesture)
-    // ─────────────────────────────────────────────────────────────
+    // ═════════════════════════════════════════════════════════════
+    // 14. CLIC RÉEL
+    // ═════════════════════════════════════════════════════════════
     private fun clickRealButton(
         label: String,
         node: AccessibilityNodeInfo,
@@ -782,9 +760,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // Helpers
-    // ─────────────────────────────────────────────────────────────
+    // ═════════════════════════════════════════════════════════════
+    // 15. HELPERS
+    // ═════════════════════════════════════════════════════════════
     private fun setStep(next: Step) {
         if (currentStep != next) {
             currentStep = next
@@ -892,9 +870,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
         sendBroadcast(intent)
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // Data class utilitaire
-    // ─────────────────────────────────────────────────────────────
+    // ═════════════════════════════════════════════════════════════
+    // 16. DATA CLASS UTILITAIRE
+    // ═════════════════════════════════════════════════════════════
     private data class Limits(
         val daily: Int,
         val minDelay: Int,
