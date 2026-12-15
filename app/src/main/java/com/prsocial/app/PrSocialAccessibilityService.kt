@@ -286,44 +286,61 @@ class PrSocialAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun resolveClickableTarget(node: AccessibilityNodeInfo, step: Step): AccessibilityNodeInfo? {
-        val rect = Rect()
-        node.getBoundsInScreen(rect)
-        if (rect.isEmpty || rect.width() < 10 || rect.height() < 10) return null
-
+    private fun findNearestClickable(
+        node: AccessibilityNodeInfo,
+        maxWidth: Int,
+        maxHeight: Int
+    ): AccessibilityNodeInfo? {
         var current: AccessibilityNodeInfo? = node
         var depth = 0
-        while (current != null && depth <= 4) {
-            if (!isForbidden(getNodeText(current)) && !hasForbiddenDescendant(current) && current.isClickable) {
-                val pRect = Rect()
-                current.getBoundsInScreen(pRect)
-                if (!pRect.isEmpty && pRect.height() < 650) {
+        while (current != null && depth <= 3) {
+            if (current.isClickable && current.isEnabled) {
+                val r = Rect()
+                current.getBoundsInScreen(r)
+                if (!r.isEmpty && r.width() >= 24 && r.height() >= 24 && r.width() <= maxWidth && r.height() <= maxHeight) {
                     return current
                 }
             }
             current = current.parent
             depth++
         }
-        return if (step == Step.SELECT_TASK || step == Step.CLICK_IG_LINK) node else null
+        val selfRect = Rect()
+        node.getBoundsInScreen(selfRect)
+        return if (!selfRect.isEmpty && selfRect.width() >= 20 && selfRect.height() >= 16) node else null
     }
 
-    private fun findSeenNodeForStep(root: AccessibilityNodeInfo, step: Step): Pair<AccessibilityNodeInfo, AccessibilityNodeInfo>? {
+    private fun findBestClickableButton(root: AccessibilityNodeInfo, step: Step): Pair<String, AccessibilityNodeInfo>? {
+        val displayMetrics = resources.displayMetrics
+        val maxBtnWidth = (displayMetrics.widthPixels * 0.94f).toInt()
+        val maxBtnHeight = (240f * displayMetrics.density).toInt()
+
+        var bestLabel = ""
+        var bestNode: AccessibilityNodeInfo? = null
+        var bestArea = Int.MAX_VALUE
+
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         while (queue.isNotEmpty()) {
             val node = queue.removeFirst()
-            val text = getNodeText(node)
-            if (isTextAllowedForStep(step, text)) {
-                val target = resolveClickableTarget(node, step)
-                if (target != null) {
-                    return Pair(node, target)
+            val text = getNodeText(node).trim()
+            if (text.isNotEmpty() && isTextAllowedForStep(step, text)) {
+                val candidate = findNearestClickable(node, maxBtnWidth, maxBtnHeight)
+                if (candidate != null && !isForbidden(getNodeText(candidate)) && !hasForbiddenDescendant(candidate)) {
+                    val cRect = Rect()
+                    candidate.getBoundsInScreen(cRect)
+                    val area = cRect.width() * cRect.height()
+                    if (area > 0 && area < bestArea) {
+                        bestArea = area
+                        bestLabel = text
+                        bestNode = candidate
+                    }
                 }
             }
             for (i in 0 until node.childCount) {
                 node.getChild(i)?.let { queue.add(it) }
             }
         }
-        return null
+        return if (bestNode != null) Pair(bestLabel, bestNode) else null
     }
         private fun runOrderedSteps(event: AccessibilityEvent?) {
         if (!isRunning || isPaused) {
@@ -411,18 +428,17 @@ class PrSocialAccessibilityService : AccessibilityService() {
         when (currentStep) {
             Step.SELECT_TASK -> {
                 if (!isOnChrome) return
-                val found = findSeenNodeForStep(root, Step.SELECT_TASK)
-                if (found != null) {
-                    val (textNode, clickTarget) = found
-                    val label = getNodeText(textNode)
+                val match = findBestClickableButton(root, Step.SELECT_TASK)
+                if (match != null) {
+                    val (label, btnNode) = match
                     val key = "1_task_${label.lowercase()}_${now / 1500L}"
                     if (canClick(key, now)) {
                         lastActionTime = now
                         markClick(key, now)
                         resetTaskState()
                         isCurrentTaskLike = likeKeywords.any { label.lowercase().contains(it) }
-                        clickTargetNode(textNode, clickTarget, Step.SELECT_TASK, if (isCurrentTaskLike) "1/6 Like IG" else "1/6 Tâche IG")
-                        publishLog("1/6 : tâche vue et sélectionnée '$label'.")
+                        clickRealButton(label, btnNode, Step.SELECT_TASK, if (isCurrentTaskLike) "1/6 Like IG" else "1/6 Tâche IG")
+                        publishLog("1/6 : tâche '$label' sélectionnée.")
                         setStep(Step.CLICK_START)
                     }
                 } else {
@@ -433,9 +449,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
             Step.CLICK_START -> {
                 if (!isOnChrome) return
-                val found = findSeenNodeForStep(root, Step.CLICK_START)
-                if (found != null) {
-                    val (textNode, clickTarget) = found
+                val match = findBestClickableButton(root, Step.CLICK_START)
+                if (match != null) {
+                    val (label, btnNode) = match
                     if (likeKeywords.any { screenText.contains(it) }) {
                         isCurrentTaskLike = true
                     }
@@ -443,8 +459,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     if (canClick(key, now)) {
                         lastActionTime = now
                         markClick(key, now)
-                        clickTargetNode(textNode, clickTarget, Step.CLICK_START, "2/6 Commencer")
-                        publishLog("2/6 : 'Commencer' vu et cliqué.")
+                        clickRealButton(label, btnNode, Step.CLICK_START, "2/6 Commencer")
+                        publishLog("2/6 : '$label' cliqué.")
                         setStep(Step.CLICK_IG_LINK)
                     }
                 } else if ((now - stepEnteredAt) > 7000L) {
@@ -453,15 +469,15 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     setStep(Step.SELECT_TASK)
                 } else {
                     updateFloat("2/6 Attente Commencer", -1, -1, false)
-                    logWaiting(now, "2/6 : attente de voir 'Commencer'...")
+                    logWaiting(now, "2/6 : attente de 'Commencer'...")
                 }
             }
 
             Step.CLICK_IG_LINK -> {
                 if (!isOnChrome) return
-                val found = findSeenNodeForStep(root, Step.CLICK_IG_LINK)
-                if (found != null) {
-                    val (textNode, clickTarget) = found
+                val match = findBestClickableButton(root, Step.CLICK_IG_LINK)
+                if (match != null) {
+                    val (label, btnNode) = match
                     val key = "3_ig_link_${now / 1500L}"
                     if (canClick(key, now)) {
                         lastActionTime = now
@@ -470,8 +486,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         igActionDone = false
                         igActionAt = 0L
                         returnedToChrome = false
-                        clickTargetNode(textNode, clickTarget, Step.CLICK_IG_LINK, "3/6 Lien Insta")
-                        publishLog("3/6 : lien IG vu et cliqué ('${getNodeText(textNode)}').")
+                        clickRealButton(label, btnNode, Step.CLICK_IG_LINK, "3/6 Lien Insta")
+                        publishLog("3/6 : lien IG cliqué ('$label').")
                         setStep(Step.FOLLOW_AND_BACK)
                     }
                 } else if ((now - stepEnteredAt) > 8000L) {
@@ -480,7 +496,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     setStep(Step.SELECT_TASK)
                 } else {
                     updateFloat("3/6 Lien IG non visible", -1, -1, false)
-                    logWaiting(now, "3/6 : attente de voir le lien Instagram...")
+                    logWaiting(now, "3/6 : attente du lien Instagram...")
                 }
             }
 
@@ -497,18 +513,17 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 }
 
                 if (!igActionDone) {
-                    val found = findSeenNodeForStep(root, Step.FOLLOW_AND_BACK)
-                    if (found != null) {
-                        val (textNode, clickTarget) = found
-                        val label = getNodeText(textNode)
+                    val match = findBestClickableButton(root, Step.FOLLOW_AND_BACK)
+                    if (match != null) {
+                        val (label, btnNode) = match
                         val key = "4_action_${label.lowercase()}_${now / 1500L}"
                         if (canClick(key, now)) {
                             lastActionTime = now
                             markClick(key, now)
                             igActionDone = true
                             igActionAt = now
-                            clickTargetNode(textNode, clickTarget, Step.FOLLOW_AND_BACK, "4/6 $label")
-                            publishLog("4/6 : '$label' vu et cliqué dans Instagram.")
+                            clickRealButton(label, btnNode, Step.FOLLOW_AND_BACK, "4/6 $label")
+                            publishLog("4/6 : '$label' cliqué dans Instagram.")
                         }
                         return
                     }
@@ -548,13 +563,13 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     return
                 }
                 if (verifySent) {
-                    val nextFound = findSeenNodeForStep(root, Step.CLICK_NEXT_TASK)
-                    val verifyFound = findSeenNodeForStep(root, Step.CLICK_VERIFY)
-                    if (nextFound != null) {
+                    val nextMatch = findBestClickableButton(root, Step.CLICK_NEXT_TASK)
+                    val verifyMatch = findBestClickableButton(root, Step.CLICK_VERIFY)
+                    if (nextMatch != null) {
                         setStep(Step.CLICK_NEXT_TASK)
                         return
                     }
-                    if (verifyFound == null && (now - verifySentAt) > 1500L) {
+                    if (verifyMatch == null && (now - verifySentAt) > 1500L) {
                         completedTasksCount++
                         prefs.edit().putInt("completed_tasks_count", completedTasksCount).commit()
                         publishLog("5/6 : tâche validée (#$completedTasksCount).")
@@ -571,10 +586,9 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     }
                 }
 
-                val found = findSeenNodeForStep(root, Step.CLICK_VERIFY)
-                if (found != null) {
-                    val (textNode, clickTarget) = found
-                    val btnText = getNodeText(textNode)
+                val match = findBestClickableButton(root, Step.CLICK_VERIFY)
+                if (match != null) {
+                    val (label, btnNode) = match
                     val key = "5_verify_${now / 1500L}"
                     if (canClick(key, now)) {
                         lastActionTime = now
@@ -582,8 +596,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         verifySentAt = now
                         verifyReadyAt = 0L
                         markClick(key, now)
-                        clickTargetNode(textNode, clickTarget, Step.CLICK_VERIFY, "5/6 $btnText")
-                        publishLog("5/6 : '$btnText' vu et cliqué uniquement.")
+                        clickRealButton(label, btnNode, Step.CLICK_VERIFY, "5/6 $label")
+                        publishLog("5/6 : '$label' cliqué uniquement.")
                     }
                 } else if ((now - stepEnteredAt) > 7000L) {
                     publishLog("5/6 : 'Vérifier' absent -> retour 1/6.")
@@ -591,23 +605,23 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     setStep(Step.SELECT_TASK)
                 } else {
                     updateFloat("5/6 Attente Vérifier", -1, -1, false)
-                    logWaiting(now, "5/6 : attente de voir 'Vérifier'...")
+                    logWaiting(now, "5/6 : attente de 'Vérifier'...")
                 }
             }
 
             Step.CLICK_NEXT_TASK -> {
                 if (!isOnChrome) return
-                val found = findSeenNodeForStep(root, Step.CLICK_NEXT_TASK)
-                if (found != null) {
-                    val (textNode, clickTarget) = found
+                val match = findBestClickableButton(root, Step.CLICK_NEXT_TASK)
+                if (match != null) {
+                    val (label, btnNode) = match
                     val key = "6_next_${now / 1500L}"
                     if (canClick(key, now)) {
                         lastActionTime = now
                         markClick(key, now)
                         completedTasksCount++
                         prefs.edit().putInt("completed_tasks_count", completedTasksCount).commit()
-                        clickTargetNode(textNode, clickTarget, Step.CLICK_NEXT_TASK, "6/6 Tâche suivante")
-                        publishLog("6/6 : 'Tâche suivante' vu et cliqué (#$completedTasksCount).")
+                        clickRealButton(label, btnNode, Step.CLICK_NEXT_TASK, "6/6 Tâche suivante")
+                        publishLog("6/6 : '$label' cliqué (#$completedTasksCount).")
                         resetTaskState()
                         setStep(Step.SELECT_TASK)
                     }
@@ -622,30 +636,31 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun clickTargetNode(
-        textNode: AccessibilityNodeInfo,
-        clickTarget: AccessibilityNodeInfo,
+    private fun clickRealButton(
+        label: String,
+        buttonNode: AccessibilityNodeInfo,
         step: Step,
         floatLabel: String
     ) {
         if (!isRunning || isPaused) return
-        if (!isTextAllowedForStep(step, getNodeText(textNode))) return
-        if (isForbidden(getNodeText(clickTarget)) || hasForbiddenDescendant(clickTarget)) return
+        if (!isTextAllowedForStep(step, label)) return
+        if (isForbidden(getNodeText(buttonNode)) || hasForbiddenDescendant(buttonNode)) return
 
         val rect = Rect()
-        clickTarget.getBoundsInScreen(rect)
+        buttonNode.getBoundsInScreen(rect)
         if (rect.isEmpty) return
 
         val x = rect.centerX()
         val y = rect.centerY()
         updateFloat(floatLabel, x, y, true)
 
-        val performed = if (clickTarget.isClickable) {
-            clickTarget.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val clicked = if (buttonNode.isClickable) {
+            buttonNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         } else {
             false
         }
-        if (!performed && x > 0 && y > 0) {
+
+        if (!clicked && x > 0 && y > 0) {
             val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
