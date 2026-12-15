@@ -81,6 +81,10 @@ class PrSocialAccessibilityService : AccessibilityService() {
     private var lastHeartbeatLogTime = 0L
     private val skippedKeys = ArrayDeque<String>()
 
+    // Dernière position connue du menu flottant (pour éviter les sauts)
+    private var lastFloatX: Int = -1
+    private var lastFloatY: Int = -1
+
     // ═════════════════════════════════════════════════════════════
     // 5. RÈGLES TEXTUELLES
     // ═════════════════════════════════════════════════════════════
@@ -333,7 +337,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
 // ═════════════════════════════════════════════════════════════
 private fun runScreenDrivenSteps() {
     if (!isRunning || isPaused) {
-        if (isRunning && isPaused) updateFloat("IG Bot · En pause", -1, -1, false)
+        if (isRunning && isPaused) syncFloatToScreen("IG Bot · En pause")
         return
     }
 
@@ -352,7 +356,7 @@ private fun runScreenDrivenSteps() {
         isRunning = false
         prefs.edit().putBoolean("bot_running", false).commit()
         publishLog("Limite journalière atteinte (${limits.daily}).")
-        updateFloat("Limite atteinte", -1, -1, false)
+        syncFloatToScreen("Limite atteinte")
         return
     }
 
@@ -368,13 +372,15 @@ private fun runScreenDrivenSteps() {
     val onChrome = pkg.contains("chrome")
 
     if (!onChrome && !onIg) {
-        updateFloat("Attente Chrome / IG…", -1, -1, false)
+        syncFloatToScreen("Attente Chrome / IG…")
         logWaiting(System.currentTimeMillis(), "En veille : hors Chrome et Instagram ($pkg).")
         return
     }
 
     val now = System.currentTimeMillis()
     val snapshot = ScreenSnapshot.capture(root, onChrome, onIg)
+
+    // Détection d'étape en tenant compte de l'état "vérification préalable"
     val observed = snapshot.detectStep(task)
 
     if (observed != currentStep) {
@@ -383,9 +389,11 @@ private fun runScreenDrivenSteps() {
         }
         setStep(observed)
     } else {
-        updateFloat(currentStep.label, -1, -1, false)
+        // Suivi fluide du menu flottant sur l'écran
+        syncFloatToScreen(currentStep.label)
     }
 
+    // Tâche indisponible → skip
     if (onChrome && (currentStep == Step.CLICK_START || currentStep == Step.CLICK_IG_LINK)
         && Rules.isUnavailable(snapshot.joinedText)) {
         skipCurrentTask("tâche indisponible")
@@ -412,14 +420,14 @@ private fun handleSelectTask(s: ScreenSnapshot, now: Long) {
     if (!s.onChrome) return
     val match = s.taskMatch
     if (match == null) {
-        updateFloat("1/6 Aucune tâche IG", -1, -1, false)
+        syncFloatToScreen("1/6 Aucune tâche IG")
         logWaiting(now, "1/6 : aucune tâche Instagram visible -> aucun clic.")
         return
     }
     val (label, node) = match
     val candidateKey = "1_task_${label.lowercase()}"
     if (isTaskSkipped(candidateKey)) {
-        updateFloat("1/6 Tâche IG ignorée", -1, -1, false)
+        syncFloatToScreen("1/6 Tâche IG ignorée")
         return
     }
     val key = "${candidateKey}_${now / 2_000L}"
@@ -461,6 +469,29 @@ private fun handleIgLink(s: ScreenSnapshot, now: Long) {
     val match = s.linkMatch
     if (match != null) {
         val (label, node) = match
+
+        // ⚠️ VÉRIFICATION AVANT CLIC :
+        // - le bouton Commencer doit avoir été passé (task.igLinkOpened == false
+        //   mais on est déjà dans cette étape après détection écran)
+        // - pas de bouton Vérifier visible (= on est encore sur la fiche de tâche)
+        // - pas de bouton "Tâche suivante" déjà visible
+        // - le texte du bouton doit être un lien Instagram valide
+        // - la page ne doit pas contenir "indisponible" / "ne fonctionne pas"
+        val alreadyHasVerify = s.verifyMatch != null
+        val alreadyHasNext = s.nextMatch != null
+        val notAStartButton = !Rules.isStartText(label.lowercase())
+        val validLink = Rules.isInstagramLinkText(label.lowercase())
+        val pageUnavailable = Rules.isUnavailable(s.joinedText)
+
+        if (!validLink || alreadyHasVerify || alreadyHasNext || !notAStartButton || pageUnavailable) {
+            publishLog("3/6 : lien IG ignoré (vérif préalable échouée).")
+            syncFloatToScreen("3/6 Vérif. lien IG…")
+            // On n'incrémente pas le temps, on attend un prochain cycle
+            if ((now - stepEnteredAt) > 3_500L) skipCurrentTask("lien IG absent")
+            return
+        }
+
+        // ✅ Vérification OK : on peut cliquer
         val key = "3_ig_link_${now / 2_000L}"
         if (canClick(key, now)) {
             lastActionTime = now
@@ -525,7 +556,7 @@ private fun handleFollow(s: ScreenSnapshot, now: Long) {
 private fun scheduleReturnToChrome(now: Long, logMsg: String) {
     task.returnedFromIg = true
     lastActionTime = now
-    updateFloat("4/6 Retour Chrome", -1, -1, false)
+    syncFloatToScreen("4/6 Retour Chrome")
     publishLog(logMsg)
     bringChromeToFront()
 }
@@ -546,7 +577,7 @@ private fun handleVerify(s: ScreenSnapshot, now: Long, prefs: SharedPreferences)
         if ((now - task.verifySentAt) > 4_500L) {
             task.verifySent = false
         } else {
-            updateFloat("5/6 Vérification…", -1, -1, false)
+            syncFloatToScreen("5/6 Vérification…")
             return
         }
     }
@@ -589,7 +620,7 @@ private fun triggerLongPause(every: Int) {
     prefs.edit().putBoolean("bot_paused", true).commit()
     isPaused = true
     publishLog("Pause longue (45s) après $every tâches · Données conservées.")
-    updateFloat("Pause longue 45s", -1, -1, false)
+    syncFloatToScreen("Pause longue 45s")
     handler.postDelayed({
         val p = openBotPrefs(this)
         if (p.getBoolean("bot_running", false)) {
@@ -597,287 +628,143 @@ private fun triggerLongPause(every: Int) {
             isPaused = false
             p.edit().putBoolean("bot_paused", false).commit()
             publishLog("Reprise de la boucle (${currentStep.label}).")
-            updateFloat(currentStep.label, -1, -1, false)
+            syncFloatToScreen(currentStep.label)
         }
     }, 45_000L)
 }
-    // ═════════════════════════════════════════════════════════════
-    // 12. SNAPSHOT D'ÉCRAN (classe imbriquée NON-inner → companion OK)
-    // ═════════════════════════════════════════════════════════════
-    private class ScreenSnapshot(
-        val root: AccessibilityNodeInfo,
-        val onChrome: Boolean,
-        val onInstagram: Boolean,
-        val texts: List<String>,
-        val joinedText: String,
-        val taskMatch: Pair<String, AccessibilityNodeInfo>?,
-        val startMatch: Pair<String, AccessibilityNodeInfo>?,
-        val linkMatch: Pair<String, AccessibilityNodeInfo>?,
-        val followMatch: Pair<String, AccessibilityNodeInfo>?,
-        val verifyMatch: Pair<String, AccessibilityNodeInfo>?,
-        val nextMatch: Pair<String, AccessibilityNodeInfo>?
-    ) {
-        fun detectStep(task: TaskState): Step {
-            if (onInstagram) return Step.FOLLOW_AND_BACK
-            if (nextMatch != null) return Step.CLICK_NEXT_TASK
-            if (verifyMatch != null && (task.igLinkOpened || task.returnedFromIg || task.igFollowDone))
-                return Step.CLICK_VERIFY
-            if (linkMatch != null && !task.igLinkOpened) return Step.CLICK_IG_LINK
-            if (startMatch != null) return Step.CLICK_START
-            if (taskMatch != null) return Step.SELECT_TASK
-            return Step.SELECT_TASK
-        }
-
-        companion object {
-            fun capture(
-                root: AccessibilityNodeInfo,
-                onChrome: Boolean,
-                onIg: Boolean
-            ): ScreenSnapshot {
-                val svc = instance ?: error("Service non initialisé")
-                val texts = svc.collectAllTexts(root)
-                val joined = texts.joinToString(" ").lowercase()
-                val taskM   = if (onChrome) svc.findBestClickableButton(root, Step.SELECT_TASK) else null
-                val startM  = if (onChrome) svc.findBestClickableButton(root, Step.CLICK_START) else null
-                val linkM   = if (onChrome) svc.findBestClickableButton(root, Step.CLICK_IG_LINK) else null
-                val verifyM = if (onChrome) svc.findBestClickableButton(root, Step.CLICK_VERIFY) else null
-                val nextM   = if (onChrome) svc.findBestClickableButton(root, Step.CLICK_NEXT_TASK) else null
-                val followM = if (onIg)     svc.findBestClickableButton(root, Step.FOLLOW_AND_BACK) else null
-                return ScreenSnapshot(
-                    root, onChrome, onIg, texts, joined,
-                    taskM, startM, linkM, followM, verifyM, nextM
-                )
-            }
-        }
+// ═════════════════════════════════════════════════════════════
+// 12. SNAPSHOT D'ÉCRAN (non-inner → companion OK)
+// ═════════════════════════════════════════════════════════════
+private class ScreenSnapshot(
+    val root: AccessibilityNodeInfo,
+    val onChrome: Boolean,
+    val onInstagram: Boolean,
+    val texts: List<String>,
+    val joinedText: String,
+    val taskMatch: Pair<String, AccessibilityNodeInfo>?,
+    val startMatch: Pair<String, AccessibilityNodeInfo>?,
+    val linkMatch: Pair<String, AccessibilityNodeInfo>?,
+    val followMatch: Pair<String, AccessibilityNodeInfo>?,
+    val verifyMatch: Pair<String, AccessibilityNodeInfo>?,
+    val nextMatch: Pair<String, AccessibilityNodeInfo>?
+) {
+    fun detectStep(task: TaskState): Step {
+        if (onInstagram) return Step.FOLLOW_AND_BACK
+        if (nextMatch != null) return Step.CLICK_NEXT_TASK
+        if (verifyMatch != null && (task.igLinkOpened || task.returnedFromIg || task.igFollowDone))
+            return Step.CLICK_VERIFY
+        if (linkMatch != null && !task.igLinkOpened) return Step.CLICK_IG_LINK
+        if (startMatch != null) return Step.CLICK_START
+        if (taskMatch != null) return Step.SELECT_TASK
+        return Step.SELECT_TASK
     }
 
-    // ═════════════════════════════════════════════════════════════
-    // 13. RECHERCHE DU MEILLEUR BOUTON
-    // ═════════════════════════════════════════════════════════════
-    private fun findBestClickableButton(
-        root: AccessibilityNodeInfo,
-        step: Step
-    ): Pair<String, AccessibilityNodeInfo>? {
-        var bestLabel = ""
-        var bestNode: AccessibilityNodeInfo? = null
-        var bestScore = Int.MAX_VALUE
+    companion object {
+        fun capture(
+            root: AccessibilityNodeInfo,
+            onChrome: Boolean,
+            onIg: Boolean
+        ): ScreenSnapshot {
+            val svc = instance ?: error("Service non initialisé")
+            val texts = svc.collectAllTexts(root)
+            val joined = texts.joinToString(" ").lowercase()
+            val taskM   = if (onChrome) svc.findBestClickableButton(root, Step.SELECT_TASK) else null
+            val startM  = if (onChrome) svc.findBestClickableButton(root, Step.CLICK_START) else null
+            val linkM   = if (onChrome) svc.findBestClickableButton(root, Step.CLICK_IG_LINK) else null
+            val verifyM = if (onChrome) svc.findBestClickableButton(root, Step.CLICK_VERIFY) else null
+            val nextM   = if (onChrome) svc.findBestClickableButton(root, Step.CLICK_NEXT_TASK) else null
+            val followM = if (onIg)     svc.findBestClickableButton(root, Step.FOLLOW_AND_BACK) else null
+            return ScreenSnapshot(
+                root, onChrome, onIg, texts, joined,
+                taskM, startM, linkM, followM, verifyM, nextM
+            )
+        }
+    }
+}
 
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
+// ═════════════════════════════════════════════════════════════
+// 13. RECHERCHE DU MEILLEUR BOUTON
+// ═════════════════════════════════════════════════════════════
+private fun findBestClickableButton(
+    root: AccessibilityNodeInfo,
+    step: Step
+): Pair<String, AccessibilityNodeInfo>? {
+    var bestLabel = ""
+    var bestNode: AccessibilityNodeInfo? = null
+    var bestScore = Int.MAX_VALUE
 
-        while (queue.isNotEmpty()) {
-            val node = queue.removeFirst()
-            val text = getNodeText(node).trim()
+    val queue = ArrayDeque<AccessibilityNodeInfo>()
+    queue.add(root)
 
-            if (text.isNotEmpty() && Rules.textAllowedFor(step, text)) {
-                val rect = Rect()
-                node.getBoundsInScreen(rect)
-                if (!rect.isEmpty && rect.width() > 4 && rect.height() > 4) {
-                    val target = findClickableAncestor(node) ?: node
-                    val tText = getNodeText(target).lowercase()
-                    if (!Rules.isForbidden(tText) && !Rules.isUnavailable(tText)) {
-                        val tRect = Rect()
-                        target.getBoundsInScreen(tRect)
-                        val area = if (!tRect.isEmpty) tRect.width() * tRect.height()
-                                   else rect.width() * rect.height()
-                        val penalty = if (target.isClickable) 0 else 10_000_000
-                        val score = area + penalty
-                        if (score < bestScore) {
-                            bestScore = score
-                            bestLabel = text
-                            bestNode = target
-                        }
+    while (queue.isNotEmpty()) {
+        val node = queue.removeFirst()
+        val text = getNodeText(node).trim()
+
+        if (text.isNotEmpty() && Rules.textAllowedFor(step, text)) {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            if (!rect.isEmpty && rect.width() > 4 && rect.height() > 4) {
+                val target = findClickableAncestor(node) ?: node
+                val tText = getNodeText(target).lowercase()
+                if (!Rules.isForbidden(tText) && !Rules.isUnavailable(tText)) {
+                    val tRect = Rect()
+                    target.getBoundsInScreen(tRect)
+                    val area = if (!tRect.isEmpty) tRect.width() * tRect.height()
+                               else rect.width() * rect.height()
+                    val penalty = if (target.isClickable) 0 else 10_000_000
+                    val score = area + penalty
+                    if (score < bestScore) {
+                        bestScore = score
+                        bestLabel = text
+                        bestNode = target
                     }
                 }
             }
-
-            for (i in 0 until node.childCount) {
-                node.getChild(i)?.let { queue.add(it) }
-            }
         }
 
-        return bestNode?.let { bestLabel to it }
-    }
-
-    private fun findClickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        var cur: AccessibilityNodeInfo? = node.parent
-        var depth = 0
-        while (cur != null && depth < 5) {
-            val curText = getNodeText(cur).lowercase()
-            if (!Rules.isForbidden(curText) && !Rules.isUnavailable(curText) &&
-                !hasForbiddenOrUnavailableDescendant(cur) && cur.isClickable) {
-                return cur
-            }
-            cur = cur.parent
-            depth++
-        }
-        return null
-    }
-
-    private fun hasForbiddenOrUnavailableDescendant(node: AccessibilityNodeInfo): Boolean {
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(node)
-        while (queue.isNotEmpty()) {
-            val cur = queue.removeFirst()
-            val t = getNodeText(cur).lowercase()
-            if (Rules.isForbidden(t) || Rules.isUnavailable(t)) return true
-            for (i in 0 until cur.childCount) {
-                cur.getChild(i)?.let { queue.add(it) }
-            }
-        }
-        return false
-    }
-
-    // ═════════════════════════════════════════════════════════════
-    // 14. CLIC RÉEL
-    // ═════════════════════════════════════════════════════════════
-    private fun clickRealButton(
-        label: String,
-        node: AccessibilityNodeInfo,
-        step: Step,
-        floatLabel: String
-    ) {
-        if (!isRunning || isPaused) return
-        if (!Rules.textAllowedFor(step, label)) return
-        if (Rules.isForbidden(getNodeText(node)) ||
-            Rules.isUnavailable(getNodeText(node).lowercase())) return
-
-        val rect = Rect()
-        node.getBoundsInScreen(rect)
-        if (rect.isEmpty) return
-
-        val x = rect.centerX()
-        val y = rect.centerY()
-        updateFloat(floatLabel, x, y, true)
-
-        if (node.isClickable) node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        if (x > 0 && y > 0) {
-            val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
-            val gesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
-                .build()
-            dispatchGesture(gesture, null, null)
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { queue.add(it) }
         }
     }
 
-    // ═════════════════════════════════════════════════════════════
-    // 15. HELPERS
-    // ═════════════════════════════════════════════════════════════
-    private fun setStep(next: Step) {
-        if (currentStep != next) {
-            currentStep = next
-            stepEnteredAt = System.currentTimeMillis()
-            updateFloat(next.label, -1, -1, false)
-        }
-    }
-
-    private fun skipCurrentTask(reason: String) {
-        if (task.lastClickedKey.isNotEmpty()) {
-            addSkip("${task.lastClickedKey}_$reason")
-        }
-        publishLog("Tâche ignorée ($reason) -> retour recherche tâche IG.")
-        task.reset()
-        setStep(Step.SELECT_TASK)
-    }
-
-    private fun isTaskSkipped(candidateKey: String): Boolean =
-        skippedKeys.any { it.startsWith(candidateKey) }
-
-    private fun addSkip(key: String) {
-        if (skippedKeys.size >= 50) skippedKeys.removeFirst()
-        skippedKeys.addLast(key)
-    }
-
-    private fun canClick(key: String, now: Long): Boolean =
-        key != task.lastClickedKey || (now - task.lastClickedAt) > 1_200L
-
-    private fun markClick(key: String, now: Long) {
-        task.lastClickedKey = key
-        task.lastClickedAt = now
-    }
-
-    private fun logWaiting(now: Long, message: String) {
-        if (now - lastWaitingLogTime > 7_000L) {
-            lastWaitingLogTime = now
-            publishLog(message)
-        }
-    }
-
-    private fun getNodeText(node: AccessibilityNodeInfo): String =
-        (node.text?.toString() ?: node.contentDescription?.toString() ?: "").trim()
-
-    private fun collectAllTexts(root: AccessibilityNodeInfo): List<String> {
-        val result = mutableListOf<String>()
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        while (queue.isNotEmpty()) {
-            val node = queue.removeFirst()
-            getNodeText(node).takeIf { it.isNotEmpty() }?.let { result.add(it) }
-            for (i in 0 until node.childCount) {
-                node.getChild(i)?.let { queue.add(it) }
-            }
-        }
-        return result
-    }
-
-    private fun findBestRootWindow(): AccessibilityNodeInfo? {
-        val active = rootInActiveWindow
-        if (active != null && active.childCount > 0) return active
-
-        val wins = try { windows } catch (_: Exception) { null }
-        if (wins != null) {
-            for (win in wins) {
-                val root = win.root ?: continue
-                if (root.childCount == 0) continue
-                val pkg = (root.packageName?.toString() ?: "").lowercase()
-                if (pkg != packageName.lowercase()) return root
-            }
-            for (win in wins) {
-                val root = win.root ?: continue
-                if (root.childCount > 0) return root
-            }
-        }
-        return active
-    }
-
-    private fun bringChromeToFront() {
-        if (!isRunning || isPaused) return
-        try {
-            val intent = packageManager.getLaunchIntentForPackage(CHROME_PACKAGE)
-            if (intent != null) {
-                intent.addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                )
-                startActivity(intent)
-                return
-            }
-        } catch (_: Exception) { /* fallthrough */ }
-        performGlobalAction(GLOBAL_ACTION_BACK)
-    }
-
-    private fun updateFloat(text: String, x: Int, y: Int, showCursor: Boolean) {
-        FloatingOverlayService.pushUpdate(this, text, x, y, showCursor)
-    }
-
-    private fun publishLog(message: String) {
-        BotLogStore.add(message)
-        val intent = Intent(ACTION_LOG).apply {
-            setPackage(packageName)
-            putExtra(EXTRA_LOG_MSG, message)
-        }
-        sendBroadcast(intent)
-    }
-
-    // ═════════════════════════════════════════════════════════════
-    // 16. DATA CLASS UTILITAIRE
-    // ═════════════════════════════════════════════════════════════
-    private data class Limits(
-        val daily: Int,
-        val minDelay: Int,
-        val maxDelay: Int,
-        val longEvery: Int,
-        val speedMode: String
-    )
+    return bestNode?.let { bestLabel to it }
 }
+
+private fun findClickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    var cur: AccessibilityNodeInfo? = node.parent
+    var depth = 0
+    while (cur != null && depth < 5) {
+        val curText = getNodeText(cur).lowercase()
+        if (!Rules.isForbidden(curText) && !Rules.isUnavailable(curText) &&
+            !hasForbiddenOrUnavailableDescendant(cur) && cur.isClickable) {
+            return cur
+        }
+        cur = cur.parent
+        depth++
+    }
+    return null
+}
+
+private fun hasForbiddenOrUnavailableDescendant(node: AccessibilityNodeInfo): Boolean {
+    val queue = ArrayDeque<AccessibilityNodeInfo>()
+    queue.add(node)
+    while (queue.isNotEmpty()) {
+        val cur = queue.removeFirst()
+        val t = getNodeText(cur).lowercase()
+        if (Rules.isForbidden(t) || Rules.isUnavailable(t)) return true
+        for (i in 0 until cur.childCount) {
+            cur.getChild(i)?.let { queue.add(it) }
+        }
+    }
+    return false
+}
+
+// ═════════════════════════════════════════════════════════════
+// 14. CLIC RÉEL
+// ═════════════════════════════════════════════════════════════
+private fun clickRealButton(
+    label: String,
+    node: AccessibilityNodeInfo,
+    step: Step,
+    floatLabel: String
+)
