@@ -62,6 +62,8 @@ class PrSocialAccessibilityService : AccessibilityService() {
     private var verifySent = false
     private var verifySentAt = 0L
 
+    private val skippedTaskKeys = LinkedHashSet<String>()
+
     private val igWordRegex = Regex("""\big\b""")
     private val countdownRegex = Regex("""\bdans\s*\d+\s*s?\b""")
 
@@ -78,6 +80,27 @@ class PrSocialAccessibilityService : AccessibilityService() {
         "link does not work",
         "doesn't work",
         "does not work"
+    )
+
+    private val unavailableKeywords = listOf(
+        "indisponible",
+        "non disponible",
+        "plus disponible",
+        "plus de places",
+        "aucune place",
+        "places : 0",
+        "places: 0",
+        "épuisé",
+        "epuise",
+        "terminé",
+        "terminee",
+        "terminée",
+        "expiré",
+        "expire",
+        "unavailable",
+        "no spots",
+        "sold out",
+        "finished"
     )
 
     private val blockedPlatforms = listOf(
@@ -110,7 +133,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     publishLog("Boucle active (${currentStep.label})...")
                 }
                 try {
-                    runOrderedSteps(null)
+                    runSmartSteps(null)
                 } catch (e: Exception) {
                     publishLog("Erreur boucle : ${e.message ?: "inconnue"}")
                 }
@@ -144,6 +167,20 @@ class PrSocialAccessibilityService : AccessibilityService() {
         lastClickedAt = 0L
     }
 
+    private fun markCurrentTaskSkipped(reason: String) {
+        if (skippedTaskKeys.size > 50) {
+            val first = skippedTaskKeys.firstOrNull()
+            if (first != null) skippedTaskKeys.remove(first)
+        }
+        val tag = "${lastClickedKey}_$reason"
+        if (lastClickedKey.isNotEmpty()) {
+            skippedTaskKeys.add(tag)
+        }
+        publishLog("Tâche ignorée ($reason) -> recherche d'une tâche disponible.")
+        resetTaskState()
+        setStep(Step.SELECT_TASK)
+    }
+
     private fun syncSessionState() {
         val prefs = openBotPrefs(this)
         completedTasksCount = prefs.getInt("completed_tasks_count", completedTasksCount)
@@ -173,6 +210,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             lastActionTime = 0L
             lastWaitingLogTime = 0L
             lastHeartbeatLogTime = 0L
+            skippedTaskKeys.clear()
             resetTaskState()
             publishLog("Session #$sessionId démarrée (1/6 Tâche).")
             updateFloat(if (isPaused) "IG Bot · En pause" else currentStep.label, -1, -1, false)
@@ -216,8 +254,13 @@ class PrSocialAccessibilityService : AccessibilityService() {
         return forbiddenTexts.any { lower.contains(it) }
     }
 
+    private fun isUnavailableText(lower: String): Boolean {
+        if (lower.isEmpty()) return false
+        return unavailableKeywords.any { lower.contains(it) }
+    }
+
     private fun isStrictVerifyText(lower: String): Boolean {
-        if (lower.isEmpty() || isForbidden(lower)) return false
+        if (lower.isEmpty() || isForbidden(lower) || isUnavailableText(lower)) return false
         if (lower.contains("lien")) return false
         return lower == "vérifier" ||
             lower == "verifier" ||
@@ -228,15 +271,14 @@ class PrSocialAccessibilityService : AccessibilityService() {
     }
 
     private fun isValidInstagramTaskText(lower: String): Boolean {
-        if (lower.isEmpty() || isForbidden(lower)) return false
+        if (lower.isEmpty() || isForbidden(lower) || isUnavailableText(lower)) return false
         if (blockedPlatforms.any { lower.contains(it) }) return false
-        if (lower.contains("places : 0") || lower.contains("places: 0")) return false
         if (isStrictVerifyText(lower) || lower.contains("tâche suivante") || lower.contains("tache suivante")) return false
         return lower.contains("instagram") || lower.contains("insta") || igWordRegex.containsMatchIn(lower)
     }
 
     private fun isInstagramLinkText(lower: String): Boolean {
-        if (lower.isEmpty() || isForbidden(lower)) return false
+        if (lower.isEmpty() || isForbidden(lower) || isUnavailableText(lower)) return false
         if (isStrictVerifyText(lower)) return false
         if (lower.contains("vérifier") || lower.contains("verifier")) return false
         if (lower.contains("tâche suivante") || lower.contains("tache suivante") || lower.contains("next task")) return false
@@ -252,7 +294,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
 
     private fun isTextAllowedForStep(step: Step, rawText: String): Boolean {
         val text = rawText.trim()
-        if (text.isEmpty() || isForbidden(text)) return false
+        if (text.isEmpty() || isForbidden(text) || isUnavailableText(text.lowercase())) return false
         val lower = text.lowercase()
         return when (step) {
             Step.SELECT_TASK -> isValidInstagramTaskText(lower)
@@ -272,12 +314,13 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun hasForbiddenDescendant(node: AccessibilityNodeInfo): Boolean {
+    private fun hasForbiddenOrUnavailableDescendant(node: AccessibilityNodeInfo): Boolean {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(node)
         while (queue.isNotEmpty()) {
             val cur = queue.removeFirst()
-            if (isForbidden(getNodeText(cur))) return true
+            val curText = getNodeText(cur).lowercase()
+            if (isForbidden(curText) || isUnavailableText(curText)) return true
             for (i in 0 until cur.childCount) {
                 cur.getChild(i)?.let { queue.add(it) }
             }
@@ -303,14 +346,16 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     var depth = 0
                     var cur: AccessibilityNodeInfo? = node.parent
                     while (cur != null && depth < 5) {
-                        if (!isForbidden(getNodeText(cur)) && !hasForbiddenDescendant(cur) && cur.isClickable) {
+                        val curText = getNodeText(cur).lowercase()
+                        if (!isForbidden(curText) && !isUnavailableText(curText) && !hasForbiddenOrUnavailableDescendant(cur) && cur.isClickable) {
                             target = cur
                             break
                         }
                         cur = cur.parent
                         depth++
                     }
-                    if (!isForbidden(getNodeText(target))) {
+                    val tText = getNodeText(target).lowercase()
+                    if (!isForbidden(tText) && !isUnavailableText(tText)) {
                         val tRect = Rect()
                         target.getBoundsInScreen(tRect)
                         val area = if (!tRect.isEmpty) tRect.width() * tRect.height() else rect.width() * rect.height()
@@ -330,7 +375,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
         }
         return if (bestNode != null) Pair(bestLabel, bestNode) else null
     }
-        private fun runOrderedSteps(event: AccessibilityEvent?) {
+        private fun runSmartSteps(event: AccessibilityEvent?) {
         if (!isRunning || isPaused) {
             if (isRunning && isPaused) {
                 updateFloat("IG Bot · En pause", -1, -1, false)
@@ -391,6 +436,12 @@ class PrSocialAccessibilityService : AccessibilityService() {
         val allTexts = collectAllTexts(root)
         val screenText = allTexts.joinToString(" ").lowercase()
 
+        // Si l'écran courant signale une tâche indisponible lors de l'ouverture/préparation, on passe à une autre tâche
+        if (isOnChrome && (currentStep == Step.CLICK_START || currentStep == Step.CLICK_IG_LINK) && isUnavailableText(screenText)) {
+            markCurrentTaskSkipped("tâche indisponible")
+            return
+        }
+
         if (
             speedMode == "Ultra Pro" &&
             currentStep == Step.CLICK_VERIFY &&
@@ -419,11 +470,17 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 val match = findBestClickableButton(root, Step.SELECT_TASK)
                 if (match != null) {
                     val (label, btnNode) = match
-                    val key = "1_task_${label.lowercase()}_${now / 1500L}"
+                    val candidateKey = "1_task_${label.lowercase()}"
+                    if (skippedTaskKeys.any { it.startsWith(candidateKey) }) {
+                        updateFloat("1/6 Autre tâche...", -1, -1, false)
+                        return
+                    }
+                    val key = "${candidateKey}_${now / 1500L}"
                     if (canClick(key, now)) {
                         lastActionTime = now
-                        markClick(key, now)
+                        markClick(candidateKey, now)
                         resetTaskState()
+                        lastClickedKey = candidateKey
                         isCurrentTaskLike = likeKeywords.any { label.lowercase().contains(it) }
                         clickRealButton(label, btnNode, Step.SELECT_TASK, if (isCurrentTaskLike) "1/6 Like IG" else "1/6 Tâche IG")
                         publishLog("1/6 : tâche '$label' sélectionnée.")
@@ -431,7 +488,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                     }
                 } else {
                     updateFloat("1/6 Tâche non visible", -1, -1, false)
-                    logWaiting(now, "1/6 : aucune tâche Instagram visible à l'écran.")
+                    logWaiting(now, "1/6 : aucune tâche Instagram disponible à l'écran.")
                 }
             }
 
@@ -451,13 +508,13 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         publishLog("2/6 : '$label' cliqué.")
                         setStep(Step.CLICK_IG_LINK)
                     }
-                } else if ((now - stepEnteredAt) > 7000L) {
-                    publishLog("2/6 : 'Commencer' absent -> retour 1/6.")
-                    resetTaskState()
-                    setStep(Step.SELECT_TASK)
+                } else if (findBestClickableButton(root, Step.CLICK_IG_LINK) != null) {
+                    // Si le lien IG est déjà là sans bouton Commencer, on passe directement en 3/6
+                    setStep(Step.CLICK_IG_LINK)
+                } else if ((now - stepEnteredAt) > 2500L) {
+                    markCurrentTaskSkipped("pas de Commencer")
                 } else {
                     updateFloat("2/6 Attente Commencer", -1, -1, false)
-                    logWaiting(now, "2/6 : attente de 'Commencer'...")
                 }
             }
 
@@ -478,21 +535,18 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         publishLog("3/6 : lien IG cliqué ('$label').")
                         setStep(Step.FOLLOW_AND_BACK)
                     }
-                } else if ((now - stepEnteredAt) > 8000L) {
-                    publishLog("3/6 : lien IG absent -> retour 1/6.")
-                    resetTaskState()
-                    setStep(Step.SELECT_TASK)
+                } else if ((now - stepEnteredAt) > 3000L) {
+                    markCurrentTaskSkipped("lien IG absent")
                 } else {
-                    updateFloat("3/6 Lien IG non visible", -1, -1, false)
-                    logWaiting(now, "3/6 : attente du lien Instagram...")
+                    updateFloat("3/6 Recherche lien IG...", -1, -1, false)
                 }
             }
 
             Step.FOLLOW_AND_BACK -> {
                 if (!isOnInstagram) {
-                    if ((now - stepEnteredAt) > 7000L) {
-                        publishLog("4/6 : Instagram non ouvert -> retour 3/6.")
-                        setStep(Step.CLICK_IG_LINK)
+                    if ((now - stepEnteredAt) > 6500L) {
+                        publishLog("4/6 : Instagram ne s'est pas ouvert -> tâche ignorée.")
+                        markCurrentTaskSkipped("IG non ouvert")
                     } else {
                         updateFloat("4/6 Ouverture IG...", -1, -1, false)
                         logWaiting(now, "4/6 : attente de l'ouverture d'Instagram...")
@@ -519,7 +573,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         igActionDone = true
                         igActionAt = now
                         publishLog("4/6 : déjà suivi/aimé -> retour Chrome.")
-                    } else if ((now - stepEnteredAt) > 6000L) {
+                    } else if ((now - stepEnteredAt) > 5500L) {
                         returnedToChrome = true
                         lastActionTime = now
                         updateFloat("4/6 Retour Chrome", -1, -1, false)
@@ -587,7 +641,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         clickRealButton(label, btnNode, Step.CLICK_VERIFY, "5/6 $label")
                         publishLog("5/6 : '$label' cliqué uniquement.")
                     }
-                } else if ((now - stepEnteredAt) > 7000L) {
+                } else if ((now - stepEnteredAt) > 6000L) {
                     publishLog("5/6 : 'Vérifier' absent -> retour 1/6.")
                     resetTaskState()
                     setStep(Step.SELECT_TASK)
@@ -613,7 +667,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                         resetTaskState()
                         setStep(Step.SELECT_TASK)
                     }
-                } else if ((now - stepEnteredAt) > 6000L) {
+                } else if ((now - stepEnteredAt) > 5000L) {
                     resetTaskState()
                     setStep(Step.SELECT_TASK)
                 } else {
@@ -632,7 +686,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     ) {
         if (!isRunning || isPaused) return
         if (!isTextAllowedForStep(step, label)) return
-        if (isForbidden(getNodeText(buttonNode))) return
+        if (isForbidden(getNodeText(buttonNode)) || isUnavailableText(getNodeText(buttonNode).lowercase())) return
 
         val rect = Rect()
         buttonNode.getBoundsInScreen(rect)
@@ -770,5 +824,3 @@ class PrSocialAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 }
-
-    
