@@ -258,7 +258,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
             Step.SELECT_TASK -> isValidInstagramTaskText(lower)
             Step.CLICK_START -> {
                 if (lower.contains("dans ") || countdownRegex.containsMatchIn(lower)) false
-                else lower == "commencer" || lower == "start"
+                else lower == "commencer" || lower == "start" || lower.contains("commencer") || lower.contains("start")
             }
             Step.CLICK_IG_LINK -> isInstagramLinkText(lower)
             Step.FOLLOW_AND_BACK -> {
@@ -268,8 +268,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
                 isFollow || isLike
             }
             Step.CLICK_VERIFY -> isStrictVerifyText(lower)
-            Step.CLICK_NEXT_TASK -> lower == "tâche suivante" || lower == "tache suivante" || lower == "next task" ||
-                lower.contains("tâche suivante") || lower.contains("tache suivante") || lower.contains("next task")
+            Step.CLICK_NEXT_TASK -> lower.contains("tâche suivante") || lower.contains("tache suivante") || lower.contains("next task")
         }
     }
 
@@ -286,37 +285,10 @@ class PrSocialAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun findNearestClickable(
-        node: AccessibilityNodeInfo,
-        maxWidth: Int,
-        maxHeight: Int
-    ): AccessibilityNodeInfo? {
-        var current: AccessibilityNodeInfo? = node
-        var depth = 0
-        while (current != null && depth <= 3) {
-            if (current.isClickable && current.isEnabled) {
-                val r = Rect()
-                current.getBoundsInScreen(r)
-                if (!r.isEmpty && r.width() >= 24 && r.height() >= 24 && r.width() <= maxWidth && r.height() <= maxHeight) {
-                    return current
-                }
-            }
-            current = current.parent
-            depth++
-        }
-        val selfRect = Rect()
-        node.getBoundsInScreen(selfRect)
-        return if (!selfRect.isEmpty && selfRect.width() >= 20 && selfRect.height() >= 16) node else null
-    }
-
     private fun findBestClickableButton(root: AccessibilityNodeInfo, step: Step): Pair<String, AccessibilityNodeInfo>? {
-        val displayMetrics = resources.displayMetrics
-        val maxBtnWidth = (displayMetrics.widthPixels * 0.94f).toInt()
-        val maxBtnHeight = (240f * displayMetrics.density).toInt()
-
         var bestLabel = ""
         var bestNode: AccessibilityNodeInfo? = null
-        var bestArea = Int.MAX_VALUE
+        var bestScore = Int.MAX_VALUE
 
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
@@ -324,15 +296,31 @@ class PrSocialAccessibilityService : AccessibilityService() {
             val node = queue.removeFirst()
             val text = getNodeText(node).trim()
             if (text.isNotEmpty() && isTextAllowedForStep(step, text)) {
-                val candidate = findNearestClickable(node, maxBtnWidth, maxBtnHeight)
-                if (candidate != null && !isForbidden(getNodeText(candidate)) && !hasForbiddenDescendant(candidate)) {
-                    val cRect = Rect()
-                    candidate.getBoundsInScreen(cRect)
-                    val area = cRect.width() * cRect.height()
-                    if (area > 0 && area < bestArea) {
-                        bestArea = area
-                        bestLabel = text
-                        bestNode = candidate
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                if (!rect.isEmpty && rect.width() > 4 && rect.height() > 4) {
+                    var target = node
+                    var depth = 0
+                    var cur: AccessibilityNodeInfo? = node.parent
+                    while (cur != null && depth < 5) {
+                        if (!isForbidden(getNodeText(cur)) && !hasForbiddenDescendant(cur) && cur.isClickable) {
+                            target = cur
+                            break
+                        }
+                        cur = cur.parent
+                        depth++
+                    }
+                    if (!isForbidden(getNodeText(target))) {
+                        val tRect = Rect()
+                        target.getBoundsInScreen(tRect)
+                        val area = if (!tRect.isEmpty) tRect.width() * tRect.height() else rect.width() * rect.height()
+                        val bonus = if (target.isClickable) 0 else 10_000_000
+                        val score = area + bonus
+                        if (score < bestScore) {
+                            bestScore = score
+                            bestLabel = text
+                            bestNode = target
+                        }
                     }
                 }
             }
@@ -644,7 +632,7 @@ class PrSocialAccessibilityService : AccessibilityService() {
     ) {
         if (!isRunning || isPaused) return
         if (!isTextAllowedForStep(step, label)) return
-        if (isForbidden(getNodeText(buttonNode)) || hasForbiddenDescendant(buttonNode)) return
+        if (isForbidden(getNodeText(buttonNode))) return
 
         val rect = Rect()
         buttonNode.getBoundsInScreen(rect)
@@ -654,13 +642,10 @@ class PrSocialAccessibilityService : AccessibilityService() {
         val y = rect.centerY()
         updateFloat(floatLabel, x, y, true)
 
-        val clicked = if (buttonNode.isClickable) {
+        if (buttonNode.isClickable) {
             buttonNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        } else {
-            false
         }
-
-        if (!clicked && x > 0 && y > 0) {
+        if (x > 0 && y > 0) {
             val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
@@ -785,3 +770,5 @@ class PrSocialAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 }
+
+    
