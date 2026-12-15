@@ -849,3 +849,4 @@ class PrSocialAccessibilityService : AccessibilityService() {
         handler.removeCallbacks(loopRunnable)
         super.onDestroy()
     }
+}
