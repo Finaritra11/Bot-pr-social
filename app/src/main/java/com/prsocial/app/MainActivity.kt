@@ -1,6 +1,7 @@
 package com.prsocial.app
 
 import android.app.Activity
+import kotlinx.coroutines.cancel
 import android.os.Bundle
 import android.content.Intent
 import android.net.Uri
