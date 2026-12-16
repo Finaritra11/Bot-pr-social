@@ -6,6 +6,7 @@
 
     <application
         android:allowBackup="true"
+        android:usesCleartextTraffic="false"
         android:label="BOT PR SOCIAL BY FINARITRA"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
