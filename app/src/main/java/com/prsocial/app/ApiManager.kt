@@ -1,32 +1,23 @@
 package com.prsocial.app
 
-import java.net.HttpURLConnection
-import java.net.URL
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 object ApiManager {
 
-    private const val API_URL =
-        "https://api.pr.social/api/v1/health"
-
-    fun checkConnection(): String {
-        return try {
-            val connection =
-                URL(API_URL).openConnection() as HttpURLConnection
-
-            connection.requestMethod = "GET"
-            connection.connectTimeout = 15000
-            connection.readTimeout = 15000
-
-            val response = connection.inputStream
-                .bufferedReader()
-                .use { it.readText() }
-
-            connection.disconnect()
-
-            response
-
-        } catch (e: Exception) {
-            "Erreur API : ${e.message}"
-        }
+suspend fun loadServices(): Result<org.json.JSONObject> {
+    return withContext(Dispatchers.IO) {
+        ApiClient.get("/api/services")
     }
+}
+
+suspend fun refreshTasks(): Result<List<SocialTask>> {
+    val response = loadServices()
+
+    return response.map { json ->
+        TaskManager.loadTasksFromServices(json)
+        TaskManager.getTasks()
+    }
+}
+
 }
