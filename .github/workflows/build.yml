@@ -1,6 +1,6 @@
 name: Build BOT PR SOCIAL
 
-on:
+'on':
   push:
     branches:
       - main
@@ -26,7 +26,8 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build APK
-        run: |gradle assembleDebug --stacktrace --info -PAPP_ACCESS_KEY="${{ secrets.APP_ACCESS_KEY }}"
+        run: |
+          gradle assembleDebug --stacktrace --info -PAPP_ACCESS_KEY="${{ secrets.APP_ACCESS_KEY }}"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
