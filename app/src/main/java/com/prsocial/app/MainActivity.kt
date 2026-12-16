@@ -9,7 +9,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
-import android.view.View
 import android.widget.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +25,7 @@ private lateinit var rewardsText: TextView
 
 private val scope = CoroutineScope(Dispatchers.Main)
 
-private val background = Color.rgb(12, 17, 30)
+private val screenBackground = Color.rgb(12, 17, 30)
 private val cardColor = Color.rgb(25, 33, 51)
 private val green = Color.rgb(0, 190, 120)
 private val orange = Color.rgb(255, 165, 45)
@@ -41,7 +40,7 @@ override fun onCreate(savedInstanceState: Bundle?) {
 
     val root = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(background)
+        setBackgroundColor(screenBackground)
     }
 
     val scroll = ScrollView(this)
@@ -104,13 +103,11 @@ override fun onCreate(savedInstanceState: Bundle?) {
     layout.addView(title("AUTOMATION DASHBOARD", 13f))
 
     val header = card()
-
     header.addView(title("BOT STATUS", 14f))
 
     status = title("● EN ATTENTE", 20f)
     status.setTextColor(orange)
     header.addView(status)
-
     layout.addView(header)
 
     // COMMANDES
@@ -124,7 +121,7 @@ override fun onCreate(savedInstanceState: Bundle?) {
 
         Toast.makeText(
             this,
-            "Bot activé. En attente du moteur de tâches.",
+            "Bot activé. Moteur de tâches non encore connecté.",
             Toast.LENGTH_LONG
         ).show()
     }
@@ -180,7 +177,7 @@ override fun onCreate(savedInstanceState: Bundle?) {
         refreshServices()
     }
 
-    // ACCESSIBILITÉ
+    // CONFIGURATION
     layout.addView(title("CONFIGURATION", 18f))
 
     addButton("ACTIVER ACCESSIBILITÉ", cardColor) {
@@ -202,6 +199,7 @@ override fun onCreate(savedInstanceState: Bundle?) {
     )
 
     scroll.addView(layout)
+
     root.addView(
         scroll,
         LinearLayout.LayoutParams(-1, -1)
