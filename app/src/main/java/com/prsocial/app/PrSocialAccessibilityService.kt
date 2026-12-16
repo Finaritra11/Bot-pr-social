@@ -6,31 +6,59 @@ import android.widget.Toast
 
 class PrSocialAccessibilityService : AccessibilityService() {
 
-    override fun onServiceConnected() {
-        super.onServiceConnected()
+private var lastPackageName = ""
 
-        Toast.makeText(
-            this,
-            "PR SOCIAL BOT ACTIVÉ",
-            Toast.LENGTH_LONG
-        ).show()
-    }
+override fun onServiceConnected() {
+    super.onServiceConnected()
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
+    Toast.makeText(
+        this,
+        "PR SOCIAL BOT ACTIVÉ",
+        Toast.LENGTH_LONG
+    ).show()
+}
 
-        val packageName = event.packageName?.toString() ?: return
+override fun onAccessibilityEvent(event: AccessibilityEvent?) {
 
-        if (packageName == "com.instagram.android") {
-            if (event.eventType ==
-                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-            ) {
-                // Instagram ouvert : attente de l'action utilisateur.
+    if (event == null) return
+
+    val packageName = event.packageName?.toString() ?: return
+
+    if (packageName == "com.instagram.android") {
+
+        if (lastPackageName != packageName) {
+            lastPackageName = packageName
+
+            android.util.Log.d(
+                "PR_SOCIAL",
+                "Instagram détecté"
+            )
+        }
+
+        when (event.eventType) {
+
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                android.util.Log.d(
+                    "PR_SOCIAL",
+                    "Écran Instagram changé"
+                )
+            }
+
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                android.util.Log.d(
+                    "PR_SOCIAL",
+                    "Contenu Instagram actualisé"
+                )
             }
         }
-    }
 
-    override fun onInterrupt() {
-        // Interruption du service.
+    } else {
+        lastPackageName = ""
     }
+}
+
+override fun onInterrupt() {
+    lastPackageName = ""
+}
+
 }
