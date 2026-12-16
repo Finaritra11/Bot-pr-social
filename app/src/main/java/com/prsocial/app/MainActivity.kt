@@ -2,115 +2,106 @@ package com.prsocial.app
 
 import android.app.Activity
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.graphics.Color
 import android.view.Gravity
 import android.widget.*
-import android.view.ViewGroup
-import android.graphics.Typeface
-import android.content.Intent
-import android.net.Uri
 
 class MainActivity : Activity() {
 
-    private val apiUrl = "https://api.pr.social/api/v1"
-
     private lateinit var status: TextView
-    private lateinit var tasks: TextView
-    private var completed = 0
+    private lateinit var counter: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val layout = LinearLayout(this)
-        layout.orientation = LinearLayout.VERTICAL
-        layout.setPadding(25, 35, 25, 25)
-        layout.gravity = Gravity.CENTER_HORIZONTAL
-        layout.setBackgroundColor(Color.rgb(12, 15, 30))
-
-        fun title(text: String, size: Float): TextView {
-            return TextView(this).apply {
-                this.text = text
-                textSize = size
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                setTypeface(null, Typeface.BOLD)
-            }
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(25, 35, 25, 25)
+            setBackgroundColor(Color.rgb(15, 20, 35))
         }
 
-        val header = title("BOT PR SOCIAL", 28f)
-        layout.addView(header)
+        fun addText(text: String, size: Float): TextView {
+            val view = TextView(this)
+            view.text = text
+            view.textSize = size
+            view.setTextColor(Color.WHITE)
+            view.gravity = Gravity.CENTER
+            view.setPadding(5, 15, 5, 15)
+            layout.addView(view)
+            return view
+        }
 
-        val subtitle = title("BY FINARITRA", 15f)
-        subtitle.setTextColor(Color.rgb(0, 220, 180))
-        layout.addView(subtitle)
-
-        val separator = title("━━━━━━━━━━━━━━━━", 16f)
-        layout.addView(separator)
-
-        status = title("● CONNECTÉ À PR SOCIAL", 16f)
-        status.setTextColor(Color.GREEN)
-        layout.addView(status)
-
-        val info = title("PLATEFORME INSTAGRAM", 18f)
-        info.setPadding(0, 40, 0, 20)
-        layout.addView(info)
-
-        tasks = title("Tâches terminées : 0", 20f)
-        tasks.setPadding(0, 20, 0, 30)
-        layout.addView(tasks)
-
-        fun button(text: String, action: () -> Unit) {
-            val btn = Button(this)
-            btn.text = text
-            btn.textSize = 16f
-            btn.setOnClickListener { action() }
+        fun addButton(text: String, action: () -> Unit) {
+            val button = Button(this)
+            button.text = text
+            button.setOnClickListener { action() }
 
             layout.addView(
-                btn,
+                button,
                 LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    60
+                    -1, 60
                 ).apply {
-                    setMargins(0, 10, 0, 10)
+                    setMargins(0, 8, 0, 8)
                 }
             )
         }
 
-        button("🌐 OUVRIR PR SOCIAL") {
-            openWebsite("https://pr.social")
+        addText("BOT PR SOCIAL", 27f)
+        addText("BY FINARITRA", 17f)
+
+        status = addText("BOT EN ATTENTE", 16f)
+
+        counter = addText("Tâches : 0 | Gains : 0.00000", 17f)
+
+        addButton("ACTIVER ACCESSIBILITÉ") {
+            startActivity(
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            )
         }
 
-        button("📸 OUVRIR INSTAGRAM") {
-            openWebsite("https://www.instagram.com/")
+        addButton("OUVRIR PR SOCIAL") {
+            openUrl("https://pr.social")
         }
 
-        button("✓ CONFIRMER UNE TÂCHE") {
-            completed++
-            tasks.text = "Tâches terminées : $completed"
+        addButton("OUVRIR INSTAGRAM") {
+            openUrl("https://www.instagram.com/")
+        }
+
+        addButton("TESTER CONNEXION API") {
+            status.text = "TEST DE CONNEXION..."
+            Thread {
+                val result = ApiManager.checkConnection()
+
+                runOnUiThread {
+                    status.text = result
+                }
+            }.start()
+        }
+
+        addButton("CONFIRMER UNE TÂCHE") {
             Toast.makeText(
                 this,
-                "Tâche enregistrée localement",
-                Toast.LENGTH_SHORT
+                "Confirme d'abord l'action réellement effectuée.",
+                Toast.LENGTH_LONG
             ).show()
         }
 
-        button("🔄 ACTUALISER") {
-            Toast.makeText(
-                this,
-                "Actualisation API à configurer",
-                Toast.LENGTH_SHORT
-            ).show()
+        addButton("ACTUALISER") {
+            status.text = "Actualisation à configurer"
         }
 
-        val footer = title("BOT PR SOCIAL BY FINARITRA © 2026", 12f)
-        footer.setPadding(0, 40, 0, 0)
-        layout.addView(footer)
+        addText("BOT PR SOCIAL BY FINARITRA © 2026", 12f)
 
         setContentView(layout)
     }
 
-    private fun openWebsite(url: String) {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        startActivity(intent)
+    private fun openUrl(url: String) {
+        startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        )
     }
 }
