@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+
 <resources>
-    <string name="app_name">PR.SOCIAL IG Bot</string>
-    <string name="accessibility_service_description">Automatise uniquement les tâches Instagram sur PR.SOCIAL avec protection du compte.</string>
+    <string name="app_name">BOT PR SOCIAL BY FINARITRA</string>
+    <string name="accessibility_description">
+        Service de suivi des tâches PR SOCIAL
+    </string>
 </resources>
