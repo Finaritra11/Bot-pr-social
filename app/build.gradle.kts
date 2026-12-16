@@ -14,6 +14,12 @@ defaultConfig {
     versionCode = 1
     versionName = "1.0"
 
+buildConfigField(
+    "String",
+    "APP_ACCESS_KEY",
+    "\"${project.findProperty("APP_ACCESS_KEY") ?: ""}\""
+)
+
     buildConfigField(
         "String",
         "API_KEY",
