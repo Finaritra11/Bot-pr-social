@@ -56,8 +56,8 @@ class MainActivity : AppCompatActivity() {
         val btnPause = Button(this).apply {
             text = "Pause / Reprendre"
             setOnClickListener {
-                val prefs = openBotPrefs(this)
-                BotController.pause(this, !prefs.getBoolean("bot_paused", false))
+                val p = openBotPrefs(this).getBoolean("bot_paused", false)
+                BotController.pause(this, !p)
                 refresh()
             }
         }
@@ -94,7 +94,6 @@ class MainActivity : AppCompatActivity() {
         val running = prefs.getBoolean("bot_running", false)
         val paused = prefs.getBoolean("bot_paused", false)
         val count = prefs.getInt("completed_tasks_count", 0)
-
         statusText.text = when {
             !running -> "Statut : arrêté"
             paused   -> "Statut : en pause"
